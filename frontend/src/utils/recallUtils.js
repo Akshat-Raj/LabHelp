@@ -162,3 +162,27 @@ export function getSubjectTimerState({ subject, label, done, goal, deadlineIso, 
     complete: false,
   };
 }
+
+/** Live remaining cooldown minutes calculated cleanly from backend unlocks_at ISO timestamp. */
+export function getLiveCooldown(entry, nowMs) {
+  if (!entry) return { locked: false, nextUp: false, minsLeft: 0, justExpired: false };
+  if (entry.locked && entry.unlocks_at) {
+    const remMs = new Date(entry.unlocks_at).getTime() - nowMs;
+    if (Number.isNaN(remMs) || remMs <= 0) {
+      return { locked: false, nextUp: false, minsLeft: 0, justExpired: true };
+    }
+    return {
+      locked: true,
+      nextUp: false,
+      minsLeft: Math.max(1, Math.ceil(remMs / 60000)),
+      unlocksAt: entry.unlocks_at,
+      justExpired: false,
+    };
+  }
+  return {
+    locked: false,
+    nextUp: Boolean(entry.next_up),
+    minsLeft: 0,
+    justExpired: false,
+  };
+}

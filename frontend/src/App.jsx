@@ -8,6 +8,7 @@ import {
   formatClock,
   formatDuration,
   formatTimestamp,
+  getLiveCooldown,
   getSubjectTimerState,
   parseCommand,
   programFileLabel,
@@ -58,6 +59,7 @@ export default function App() {
     deadline: "",
     deadlines: {},
     subjects: {},
+    cooldowns: { cooldown_minutes: 60, suspended: {}, suspend_at: {}, next_unlock_at: {}, programs: {} },
     streak_days: 0,
     scoreboard: {},
   });
@@ -105,6 +107,7 @@ export default function App() {
   const attemptSeqRef = useRef(0);
   const isRevertingRef = useRef(false);
   const checkRef = useRef(null);
+  const lastAutoRefreshRef = useRef(0);
 
   activeRef.current = active;
   modeRef.current = mode;
@@ -191,6 +194,24 @@ export default function App() {
     const id = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const cd = progressData.cooldowns;
+    const progsCd = cd?.programs || {};
+    const anyExpired = Object.values(progsCd).some(
+      (st) => st.locked && st.unlocks_at && nowMs >= new Date(st.unlocks_at).getTime()
+    );
+    const anySuspendCrossed = Object.entries(cd?.suspend_at || {}).some(
+      ([subj, iso]) => iso && !cd?.suspended?.[subj] && nowMs >= new Date(iso).getTime()
+    );
+    if (anyExpired || anySuspendCrossed) {
+      if (Date.now() - lastAutoRefreshRef.current >= 8000) {
+        lastAutoRefreshRef.current = Date.now();
+        refreshProgress();
+      }
+    }
+  }, [nowMs, user, progressData.cooldowns]);
 
   useEffect(() => {
     if (!typingActive || !typingStartedAtRef.current) return;
@@ -385,19 +406,28 @@ export default function App() {
     }
   }
 
+  function resolveMode(pid, desiredMode) {
+    if (desiredMode !== "strict") return desiredMode;
+    const cd = getLiveCooldown(progressData.cooldowns?.programs?.[pid], nowMs);
+    return cd.locked ? "normal" : "strict";
+  }
+
   function select(p) {
-    startAttempt(p, mode, allowRenames);
+    startAttempt(p, resolveMode(p.id, mode), allowRenames);
   }
 
   function switchMode(nextMode) {
     if (!active || nextMode === mode) return;
+    if (nextMode === "strict" && getLiveCooldown(progressData.cooldowns?.programs?.[active.id], nowMs).locked) {
+      return;
+    }
     startAttempt(active, nextMode, allowRenames);
   }
 
   function toggleAllowRenames() {
     const next = !allowRenames;
     if (mode === "strict" && active) {
-      startAttempt(active, "strict", next);
+      startAttempt(active, resolveMode(active.id, "strict"), next);
     } else {
       setAllowRenames(next);
     }
@@ -737,6 +767,10 @@ export default function App() {
   const subjectTimerByKey = Object.fromEntries(subjectTimers.map((t) => [t.subject, t]));
   const lastDone = active ? latestProgress[active.id] : null;
   const bestDone = active ? bestProgress[active.id] : null;
+  const cooldownMap = progressData.cooldowns?.programs || {};
+  const cooldownSuspended = progressData.cooldowns?.suspended || {};
+  const cooldownMinsConfigured = progressData.cooldowns?.cooldown_minutes ?? 60;
+  const activeCd = active ? getLiveCooldown(cooldownMap[active.id], nowMs) : { locked: false, nextUp: false, minsLeft: 0 };
   const isStrict = mode === "strict";
   const hasOutput = outputBlocks.length > 0;
   const curBadge = active ? `${active.subject.toUpperCase()}-${active.number}` : "---";
@@ -828,6 +862,12 @@ export default function App() {
               const subjProgs = programs.filter((p) => p.subject === s);
               const timer = subjectTimerByKey[s];
               const subHeading = s === "cn" ? "CN / NS2" : s === "aiml" ? "AIML / Python" : s.toUpperCase();
+              const subjCdList = subjProgs.map((p) => ({
+                p,
+                cd: getLiveCooldown(cooldownMap[p.id], nowMs),
+              }));
+              const unlockedCount = subjCdList.filter((item) => !item.cd.locked).length;
+              const nextUpItem = subjCdList.find((item) => item.cd.nextUp);
               return (
                 <div key={s}>
                   <div className="sub">
@@ -846,8 +886,13 @@ export default function App() {
                       </span>
                     )}
                   </div>
+                  {unlockedCount === 1 && nextUpItem && (
+                    <div className="hint" style={{ marginBottom: 6 }}>
+                      All others cooling down — {nextUpItem.p.number} opened early.
+                    </div>
+                  )}
                   <div className="list">
-                    {subjProgs.map((p) => {
+                    {subjCdList.map(({ p, cd }) => {
                       const cnt = counts[p.id] || 0;
                       const isOn = !showDashboard && active?.id === p.id;
                       const tagCls = cnt >= targetRounds ? "tag done" : cnt > 0 ? "tag mid" : "tag";
@@ -855,15 +900,22 @@ export default function App() {
                         <button
                           key={p.id}
                           type="button"
-                          className="prog"
+                          className={`prog${cd.locked ? " is-locked" : ""}`}
                           aria-pressed={isOn}
+                          title={cd.locked ? `Strict available in ${cd.minsLeft} min (normal mode open)` : undefined}
                           onClick={() => select(p)}
                         >
-                          <span className="prog-name">
-                            {p.number}. {p.title}
+                          <span className="prog-info">
+                            <span className="prog-name">
+                              {p.number}. {p.title}
+                            </span>
+                            {cd.locked && <span className="prog-wait">available in {cd.minsLeft} min</span>}
                           </span>
-                          <span className={tagCls} title={`${cnt} of ${targetRounds} strict runs`}>
-                            {cnt}/{targetRounds}
+                          <span className="prog-badges">
+                            {cd.nextUp && <span className="tag next-up">next up</span>}
+                            <span className={tagCls} title={`${cnt} of ${targetRounds} strict runs`}>
+                              {cnt}/{targetRounds}
+                            </span>
                           </span>
                         </button>
                       );
@@ -922,14 +974,20 @@ export default function App() {
                     <button
                       type="button"
                       aria-pressed={isStrict}
+                      disabled={activeCd.locked}
+                      title={activeCd.locked ? `Available in ${activeCd.minsLeft} min` : undefined}
                       onClick={() => switchMode("strict")}
                     >
                       STRICT
                     </button>
                   </div>
 
-                  <span className={`tag${isStrict ? (blockedPastes > 0 ? " warn" : " mid") : ""}`}>
-                    {isStrict ? "reference hidden, paste off" : "reference visible"}
+                  <span className={`tag${activeCd.locked ? " next-up" : isStrict ? (blockedPastes > 0 ? " warn" : " mid") : ""}`}>
+                    {activeCd.locked
+                      ? `available in ${activeCd.minsLeft}m · normal open`
+                      : isStrict
+                        ? "reference hidden, paste off"
+                        : "reference visible"}
                   </span>
 
                   <label
@@ -976,6 +1034,15 @@ export default function App() {
                     {lastDone && <> · last {formatTimestamp(lastDone.completed_at)}</>}
                   </div>
                 </div>
+
+                {activeCd.locked && !result?.completed && (
+                  <div className="say bad" style={{ marginBottom: 12 }}>
+                    * Strict mode is on cooldown: available in {activeCd.minsLeft} min.
+                    <small>
+                      Normal mode stays open for review, or pick another program in the sidebar (each subject keeps at least one open).
+                    </small>
+                  </div>
+                )}
 
                 {actionError && (
                   <div className="say bad">
@@ -1079,7 +1146,7 @@ export default function App() {
                   <button
                     type="button"
                     className="btn alt"
-                    onClick={() => startAttempt(active, mode, allowRenames)}
+                    onClick={() => startAttempt(active, resolveMode(active.id, mode), allowRenames)}
                     disabled={startingAttempt}
                   >
                     RESET
@@ -1118,6 +1185,13 @@ export default function App() {
                             <small>
                               Counted: run #{result.completion.breakdown?.completion_number || 1} ({counts[active.id] || 0} of{" "}
                               {targetRounds} for this program).
+                              {cooldownSuspended[active.subject] || cooldownMinsConfigured <= 0
+                                ? " Deadline sprint window active — no cooldown lock."
+                                : activeCd.nextUp
+                                  ? " All other programs in this subject are cooling down — this stays open (next up)."
+                                  : activeCd.locked
+                                    ? ` Strict cooldown: available in ${activeCd.minsLeft} min (Normal mode stays open; free sprint after 9 PM IST).`
+                                    : ""}
                             </small>
                           </div>
                           <div className="breakdown">

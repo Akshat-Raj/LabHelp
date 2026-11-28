@@ -2,12 +2,14 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
 import threading
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, jsonify, make_response, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -51,6 +53,9 @@ POINTS_CONFIG = {
         "aiml": os.environ.get("LAB_RECALL_DEADLINE_AIML", "2026-11-29T23:59:00+05:30"),
         "cn": os.environ.get("LAB_RECALL_DEADLINE_CN", "2026-11-30T23:59:00+05:30"),
     },
+    "cooldown_minutes": int(os.environ.get("LAB_RECALL_COOLDOWN_MINUTES", 60)),
+    "cooldown_suspend_hour": int(os.environ.get("LAB_RECALL_COOLDOWN_SUSPEND_HOUR", 21)),
+    "cooldown_timezone": os.environ.get("LAB_RECALL_TIMEZONE", "Asia/Kolkata"),
     "max_chars_per_second": 25.0,
     "min_human_seconds": 1.5,
     "min_keystroke_ratio": 0.40,
@@ -286,11 +291,151 @@ def _rounds_summary(completions, program_ids):
     return counts, capped_done, len(program_ids) * target, rounds_done, round_bonus_total
 
 
+def _cooldown_tz():
+    try:
+        return ZoneInfo(POINTS_CONFIG["cooldown_timezone"])
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=5, minutes=30))
+
+
+def _parse_iso_utc(raw_ts, default_tz=None):
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw_ts.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=default_tz or _cooldown_tz())
+    return dt.astimezone(timezone.utc)
+
+
+def _cooldown_suspend_cutoff(user_data, subject, tz):
+    raw_dl = user_data.get("deadlines", {}).get(subject) or user_data.get("deadline") or POINTS_CONFIG["default_deadline"]
+    dl_utc = _parse_iso_utc(raw_dl, tz)
+    if dl_utc is None:
+        return None
+    dl_local = dl_utc.astimezone(tz)
+    suspend_hour = POINTS_CONFIG["cooldown_suspend_hour"]
+    if dl_local.hour >= suspend_hour:
+        cutoff_local = dl_local.replace(hour=suspend_hour, minute=0, second=0, microsecond=0)
+    else:
+        cutoff_local = dl_local - timedelta(hours=3)
+    return cutoff_local.astimezone(timezone.utc)
+
+
+def compute_cooldown_state(user_data, all_programs, now_utc=None):
+    """Calculate per-program strict cooldowns with 9 PM IST suspension and per-subject safety unlock."""
+    tz = _cooldown_tz()
+    now_utc = now_utc.astimezone(timezone.utc) if now_utc else datetime.now(timezone.utc)
+    cooldown_mins = max(0, int(POINTS_CONFIG.get("cooldown_minutes", 60)))
+    cooldown_secs = cooldown_mins * 60
+
+    last_done_by_pid = {}
+    for rec in user_data.get("completions", []):
+        pid = rec.get("program_id")
+        ts = _parse_iso_utc(rec.get("completed_at") or rec.get("timestamp"), tz)
+        if not pid or ts is None:
+            continue
+        if pid not in last_done_by_pid or ts > last_done_by_pid[pid]:
+            last_done_by_pid[pid] = ts
+
+    by_subject = {}
+    for p in all_programs:
+        by_subject.setdefault(p["subject"], []).append(p)
+
+    program_states = {}
+    suspended_by_subj = {}
+    suspend_at_by_subj = {}
+    next_unlock_by_subj = {}
+
+    for subj, subj_progs in by_subject.items():
+        cutoff_utc = _cooldown_suspend_cutoff(user_data, subj, tz)
+        suspend_at_by_subj[subj] = cutoff_utc.astimezone(tz).isoformat(timespec="seconds") if cutoff_utc else None
+        is_suspended = cooldown_secs == 0 or (cutoff_utc is not None and now_utc >= cutoff_utc)
+        suspended_by_subj[subj] = is_suspended
+
+        for p in subj_progs:
+            pid = p["id"]
+            last_ts = last_done_by_pid.get(pid)
+            last_iso = last_ts.astimezone(tz).isoformat(timespec="seconds") if last_ts else None
+            if is_suspended or last_ts is None:
+                program_states[pid] = {
+                    "locked": False,
+                    "next_up": False,
+                    "remaining_seconds": 0,
+                    "remaining_minutes": 0,
+                    "unlocks_at": None,
+                    "last_completed_at": last_iso,
+                }
+                continue
+
+            raw_unlocks = last_ts + timedelta(seconds=cooldown_secs)
+            unlocks_dt = min(raw_unlocks, cutoff_utc) if cutoff_utc is not None else raw_unlocks
+            rem_secs = math.ceil((unlocks_dt - now_utc).total_seconds())
+            if rem_secs <= 0:
+                program_states[pid] = {
+                    "locked": False,
+                    "next_up": False,
+                    "remaining_seconds": 0,
+                    "remaining_minutes": 0,
+                    "unlocks_at": None,
+                    "last_completed_at": last_iso,
+                }
+            else:
+                program_states[pid] = {
+                    "locked": True,
+                    "next_up": False,
+                    "remaining_seconds": rem_secs,
+                    "remaining_minutes": max(1, math.ceil(rem_secs / 60)),
+                    "unlocks_at": unlocks_dt.astimezone(tz).isoformat(timespec="seconds"),
+                    "last_completed_at": last_iso,
+                }
+
+        # Per-subject safety valve: keep at least one program open in each subject
+        if subj_progs and all(program_states[p["id"]]["locked"] for p in subj_progs):
+            oldest_p = min(
+                subj_progs,
+                key=lambda p: (last_done_by_pid[p["id"]], p["number"], p["id"]),
+            )
+            oldest_ts = last_done_by_pid[oldest_p["id"]]
+            program_states[oldest_p["id"]] = {
+                "locked": False,
+                "next_up": True,
+                "remaining_seconds": 0,
+                "remaining_minutes": 0,
+                "unlocks_at": None,
+                "last_completed_at": oldest_ts.astimezone(tz).isoformat(timespec="seconds"),
+            }
+
+        locked_entries = [program_states[p["id"]] for p in subj_progs if program_states[p["id"]]["locked"]]
+        next_unlock_by_subj[subj] = (
+            min(locked_entries, key=lambda st: st["remaining_seconds"])["unlocks_at"]
+            if locked_entries
+            else None
+        )
+
+    return {
+        "cooldown_minutes": cooldown_mins,
+        "suspended": suspended_by_subj,
+        "suspend_at": suspend_at_by_subj,
+        "next_unlock_at": next_unlock_by_subj,
+        "programs": program_states,
+    }
+
+
 def record_strict_completion(username, program, checks, duration_seconds):
-    all_pids = [p["id"] for p in load_programs()]
+    all_programs = load_programs()
+    all_pids = [p["id"] for p in all_programs]
     lock = _get_user_lock(username)
     with lock:
         user_data = load_user_data(username)
+        cooldowns = compute_cooldown_state(user_data, all_programs)
+        st = cooldowns["programs"].get(program["id"], {})
+        if st.get("locked"):
+            mins = st.get("remaining_minutes", 1)
+            return None, f"Strict cooldown active: available in {mins} min."
+
         records = user_data["completions"]
         _, _, _, prev_rounds, _ = _rounds_summary(records, all_pids)
         prev = [r for r in records if r["program_id"] == program["id"]]
@@ -315,7 +460,7 @@ def record_strict_completion(username, program, checks, duration_seconds):
         if unlocked_rounds:
             completion["unlocked_rounds"] = unlocked_rounds
         write_user_data(username, user_data)
-        return completion
+        return completion, None
 
 
 def latest_progress(records):
@@ -398,6 +543,7 @@ def build_user_progress_payload(username, all_programs):
         "deadline": user_data["deadline"],
         "deadlines": user_data["deadlines"],
         "subjects": subjects_summary,
+        "cooldowns": compute_cooldown_state(user_data, all_programs),
         "streak_days": compute_streak(records),
     }
 
@@ -493,13 +639,19 @@ def logout():
 
 @app.get("/api/programs")
 def programs():
+    user = session["user"]
+    all_programs = load_programs()
+    with _get_user_lock(user):
+        user_data = load_user_data(user)
+        cooldowns = compute_cooldown_state(user_data, all_programs)
     keys = ("id", "subject", "number", "title", "language")
-    items = sorted(load_programs(), key=lambda p: (p["subject"], p["number"]))
+    items = sorted(all_programs, key=lambda p: (p["subject"], p["number"]))
     out = []
     for p in items:
         row = {k: p[k] for k in keys}
         row["has_output"] = bool(p.get("output"))
         row["par_seconds"] = par_seconds_for(p)
+        row["cooldown"] = cooldowns["programs"].get(p["id"], {"locked": False, "next_up": False})
         out.append(row)
     return jsonify(out)
 
@@ -526,6 +678,18 @@ def create_attempt():
         return jsonify({"error": "not found"}), 404
 
     user = session["user"]
+    if mode == "strict":
+        all_programs = load_programs()
+        with _get_user_lock(user):
+            user_data = load_user_data(user)
+            cooldowns = compute_cooldown_state(user_data, all_programs)
+        st = cooldowns["programs"].get(pid, {})
+        if st.get("locked"):
+            mins = st.get("remaining_minutes", 1)
+            return jsonify({
+                "error": f"Cooldown active: available in {mins} min",
+                "cooldown": st,
+            }), 423
     attempt_id = secrets.token_urlsafe(16)
     with attempts_lock:
         ATTEMPTS[attempt_id] = {
@@ -695,8 +859,11 @@ def check():
                 if plaus_err:
                     disqualified_reason = plaus_err
                 else:
-                    completion = record_strict_completion(user, p, att["checks"], duration)
-                    att["completed"] = True
+                    completion, lock_err = record_strict_completion(user, p, att["checks"], duration)
+                    if lock_err:
+                        disqualified_reason = lock_err
+                    else:
+                        att["completed"] = True
 
     result["mode"] = mode
     result["allow_renames"] = allow_renames

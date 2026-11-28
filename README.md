@@ -66,6 +66,7 @@ fly deploy --ha=false
 - `LAB_RECALL_PROGRESS_DIR`: writable persistent directory for `progress-<user>.json` (mount a persistent volume here on Fly.io or Railway, or keep inside the repo dir on PythonAnywhere).
 - `LAB_RECALL_HTTPS=1`: enables `Secure` cookies behind HTTPS.
 - `LAB_RECALL_DEADLINE_AIML` / `LAB_RECALL_DEADLINE_CN`: ISO timestamps for the per-subject countdown/pace timers (defaults `2026-11-29T23:59:00+05:30` for AIML and `2026-11-30T23:59:00+05:30` for CN).
+- `LAB_RECALL_COOLDOWN_MINUTES`: per-program strict completion cooldown in minutes (default `60`; lifts at `21:00 Asia/Kolkata` on each subject's deadline day, while keeping at least 1 program open per subject).
 
 ## Programs & Validation
 Read-only program definitions live in `backend/data/programs.json` with extracted output PNGs in `backend/data/assets/`. Run `python backend/validate_data.py` after any edits to verify syntax, tokenization, self-matching, and image references.
