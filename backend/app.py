@@ -46,7 +46,11 @@ POINTS_CONFIG = {
     "round_bonuses": {1: 500, 2: 750, 3: 1000},
     "min_completion_points": 10,
     "min_repeat_points": 5,
-    "default_deadline": os.environ.get("LAB_RECALL_DEADLINE", "2026-11-29T23:59:00+05:30"),
+    "default_deadline": os.environ.get("LAB_RECALL_DEADLINE", "2026-11-30T23:59:00+05:30"),
+    "default_deadlines": {
+        "aiml": os.environ.get("LAB_RECALL_DEADLINE_AIML", "2026-11-29T23:59:00+05:30"),
+        "cn": os.environ.get("LAB_RECALL_DEADLINE_CN", "2026-11-30T23:59:00+05:30"),
+    },
     "max_chars_per_second": 25.0,
     "min_human_seconds": 1.5,
     "min_keystroke_ratio": 0.40,
@@ -179,6 +183,7 @@ def _empty_user_data():
         "completions": [],
         "rewards": dict(DEFAULT_REWARDS),
         "deadline": POINTS_CONFIG["default_deadline"],
+        "deadlines": dict(POINTS_CONFIG["default_deadlines"]),
     }
 
 
@@ -197,10 +202,16 @@ def load_user_data(username):
             if isinstance(raw["rewards"].get(k), str):
                 rewards[k] = raw["rewards"][k][:120]
     deadline = raw.get("deadline") if isinstance(raw.get("deadline"), str) and raw.get("deadline") else POINTS_CONFIG["default_deadline"]
+    deadlines = dict(POINTS_CONFIG["default_deadlines"])
+    if isinstance(raw.get("deadlines"), dict):
+        for subj, val in raw["deadlines"].items():
+            if isinstance(val, str) and val.strip():
+                deadlines[str(subj).strip().lower()] = val.strip()
     return {
         "completions": raw.get("completions", []) if isinstance(raw.get("completions"), list) else [],
         "rewards": rewards,
         "deadline": deadline,
+        "deadlines": deadlines,
     }
 
 
@@ -347,12 +358,29 @@ def compute_streak(records):
     return streak
 
 
-def build_user_progress_payload(username, all_pids):
+def build_user_progress_payload(username, all_programs):
+    all_pids = [p["id"] for p in all_programs]
     with _get_user_lock(username):
         user_data = load_user_data(username)
     records = user_data["completions"]
     counts, capped_done, total_goal, rounds_done, round_bonus_total = _rounds_summary(records, all_pids)
     item_points = sum(r.get("points", 0) for r in records)
+
+    by_subject = {}
+    for p in all_programs:
+        by_subject.setdefault(p["subject"], []).append(p["id"])
+    subjects_summary = {}
+    for subj, pids in by_subject.items():
+        _, s_done, s_goal, s_rounds, _ = _rounds_summary(records, pids)
+        subjects_summary[subj] = {
+            "subject": subj,
+            "capped_done": s_done,
+            "total_goal": s_goal,
+            "rounds_done": s_rounds,
+            "program_count": len(pids),
+            "deadline": user_data["deadlines"].get(subj, user_data["deadline"]),
+        }
+
     return {
         "user": username,
         "completions": records,
@@ -368,6 +396,8 @@ def build_user_progress_payload(username, all_pids):
         "best": best_progress(records),
         "rewards": user_data["rewards"],
         "deadline": user_data["deadline"],
+        "deadlines": user_data["deadlines"],
+        "subjects": subjects_summary,
         "streak_days": compute_streak(records),
     }
 
@@ -682,8 +712,9 @@ def check():
 @app.get("/api/progress")
 def progress():
     user = session["user"]
-    all_pids = [p["id"] for p in load_programs()]
-    payload = build_user_progress_payload(user, all_pids)
+    all_programs = load_programs()
+    all_pids = [p["id"] for p in all_programs]
+    payload = build_user_progress_payload(user, all_programs)
     payload["scoreboard"] = build_scoreboard(all_pids)
     payload["storage"] = {
         "progress_file": _progress_path(user).name,
@@ -714,8 +745,22 @@ def update_rewards():
             except ValueError:
                 return jsonify({"error": "invalid deadline ISO timestamp"}), 400
             user_data["deadline"] = raw_dl
+        if isinstance(body.get("deadlines"), dict):
+            for subj, raw_dl in body["deadlines"].items():
+                if not isinstance(raw_dl, str):
+                    return jsonify({"error": f"invalid deadline for '{subj}'"}), 400
+                dl = raw_dl.strip()
+                try:
+                    datetime.fromisoformat(dl.replace("Z", "+00:00"))
+                except ValueError:
+                    return jsonify({"error": f"invalid deadline ISO timestamp for '{subj}'"}), 400
+                user_data["deadlines"][str(subj).strip().lower()] = dl
         write_user_data(user, user_data)
-    return jsonify({"rewards": user_data["rewards"], "deadline": user_data["deadline"]})
+    return jsonify({
+        "rewards": user_data["rewards"],
+        "deadline": user_data["deadline"],
+        "deadlines": user_data["deadlines"],
+    })
 
 
 @app.get("/api/progress/export")
@@ -790,6 +835,14 @@ def import_progress():
                 user_data["deadline"] = body["deadline"].strip()
             except ValueError:
                 pass
+        if isinstance(body.get("deadlines"), dict):
+            for subj, raw_dl in body["deadlines"].items():
+                if isinstance(raw_dl, str) and raw_dl.strip():
+                    try:
+                        datetime.fromisoformat(raw_dl.strip().replace("Z", "+00:00"))
+                        user_data["deadlines"][str(subj).strip().lower()] = raw_dl.strip()
+                    except ValueError:
+                        pass
         write_user_data(user, user_data)
         total = len(user_data["completions"])
 

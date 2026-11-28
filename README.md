@@ -65,7 +65,7 @@ fly deploy --ha=false
 - `LAB_RECALL_USERS`: `user1:pass1,user2:pass2` (or JSON map; Werkzeug password hashes like `scrypt:...` / `pbkdf2:...` are also supported).
 - `LAB_RECALL_PROGRESS_DIR`: writable persistent directory for `progress-<user>.json` (mount a persistent volume here on Fly.io or Railway, or keep inside the repo dir on PythonAnywhere).
 - `LAB_RECALL_HTTPS=1`: enables `Secure` cookies behind HTTPS.
-- `LAB_RECALL_DEADLINE`: ISO timestamp for the countdown/pace indicator (default `2026-11-29T23:59:00+05:30`).
+- `LAB_RECALL_DEADLINE_AIML` / `LAB_RECALL_DEADLINE_CN`: ISO timestamps for the per-subject countdown/pace timers (defaults `2026-11-29T23:59:00+05:30` for AIML and `2026-11-30T23:59:00+05:30` for CN).
 
 ## Programs & Validation
 Read-only program definitions live in `backend/data/programs.json` with extracted output PNGs in `backend/data/assets/`. Run `python backend/validate_data.py` after any edits to verify syntax, tokenization, self-matching, and image references.

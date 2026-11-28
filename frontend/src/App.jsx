@@ -1,85 +1,39 @@
 import { useEffect, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
+import DeadlineTimers from "./components/DeadlineTimers.jsx";
+import DashboardView from "./components/DashboardView.jsx";
+import {
+  describeIssue,
+  formatBreakdown,
+  formatClock,
+  formatDuration,
+  formatTimestamp,
+  getSubjectTimerState,
+  parseCommand,
+  programFileLabel,
+} from "./utils/recallUtils.js";
 
 const MONACO_LANG = { tcl: "tcl", python: "python", c: "c", cpp: "cpp", java: "java", awk: "plaintext" };
 const LARGE_INSERT_LIMIT = 20;
+const MAX_LIVES = 3;
 
-function parseCommand(text, programs) {
-  const m = text.trim().match(/^([a-z]+)\s*(?:program|prog|p|#)?\s*(\d+)(?:\s+([a-z0-9\s-]+))?$/i);
-  if (!m) return null;
-  const subject = m[1].toLowerCase();
-  const number = Number(m[2]);
-  const qualifier = m[3]?.trim().toLowerCase();
-  const candidates = programs.filter((p) => p.subject.toLowerCase() === subject && p.number === number);
-  if (!candidates.length) return null;
-  if (!qualifier) return candidates[0];
-  const parts = qualifier.split(/\s+/);
-  return (
-    candidates.find((p) => {
-      const hay = `${p.id} ${p.title} ${p.language}`.toLowerCase();
-      return parts.every((w) => hay.includes(w));
-    }) || null
-  );
-}
-
-function describe(i) {
-  if (i.kind === "missing") return `Missing: ${i.expected}`;
-  if (i.kind === "extra") return `Extra: ${i.got}`;
-  if (i.kind === "moved") return `Out of order: ${i.got}`;
-  return i.note ? `Wrote ${i.got}, expected ${i.expected} (${i.note.replace(/`/g, "")})` : `Wrote ${i.got}, expected ${i.expected}`;
-}
-
-function formatDuration(seconds) {
-  if (typeof seconds !== "number" || Number.isNaN(seconds)) return "";
-  if (seconds < 60) return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.round(seconds % 60);
-  return `${mins}m ${secs}s`;
-}
-
-function formatClock(seconds) {
-  if (typeof seconds !== "number" || Number.isNaN(seconds)) return "0:00";
-  const total = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-}
-
-function formatTimestamp(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
-
-function formatBreakdown(b) {
-  if (!b) return [];
-  const parts = [];
-  parts.push(`+${b.base} ${b.discounted_repeat ? "repeat" : "base"}`);
-  if (b.speed > 0) parts.push(`+${b.speed} speed`);
-  if (b.first_try > 0) parts.push(`+${b.first_try} first try`);
-  if (b.pb_bonus > 0) parts.push(`+${b.pb_bonus} new best time`);
-  if (b.penalty > 0) parts.push(`-${b.penalty} failed checks`);
-  return parts;
-}
-
-function formatCountdownAndPace(deadlineIso, cappedDone, totalGoal, nowMs) {
-  const remaining = Math.max(0, totalGoal - cappedDone);
-  if (remaining === 0) return "All 3 rounds complete!";
-  if (!deadlineIso) return `${remaining} left`;
-  const targetMs = new Date(deadlineIso).getTime();
-  if (Number.isNaN(targetMs)) return `${remaining} left`;
-  const diffMs = targetMs - nowMs;
-  if (diffMs <= 0) return `Deadline passed · ${remaining} left`;
-  const totalHours = diffMs / 3600000;
-  const hrs = Math.floor(totalHours);
-  const mins = Math.floor((diffMs % 3600000) / 60000);
-  const pace = remaining / Math.max(totalHours, 0.1);
-  const paceText = pace >= 10 ? Math.ceil(pace) : pace.toFixed(1);
-  return `${hrs}h ${mins}m left · ${paceText}/hr needed`;
+function getOverrideMinsMap() {
+  const params = new URLSearchParams(window.location.search);
+  const parseNum = (v) => (v !== null && v !== "" && !Number.isNaN(Number(v)) ? Number(v) : null);
+  const globalMins = parseNum(params.get("mins"));
+  return {
+    global: globalMins,
+    aiml: parseNum(params.get("mins_aiml")) ?? globalMins,
+    cn: parseNum(params.get("mins_cn")) ?? globalMins,
+  };
 }
 
 export default function App() {
+  const [themePref, setThemePref] = useState(() => localStorage.getItem("recall_theme") || "auto");
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState(null);
   const [devDefaultAuth, setDevDefaultAuth] = useState(false);
@@ -102,15 +56,19 @@ export default function App() {
     best: {},
     rewards: { round_1: "", round_2: "", round_3: "" },
     deadline: "",
+    deadlines: {},
+    subjects: {},
     streak_days: 0,
     scoreboard: {},
   });
   const [rewardDrafts, setRewardDrafts] = useState({ round_1: "", round_2: "", round_3: "" });
   const [rewardSavedMsg, setRewardSavedMsg] = useState("");
+  const [savingDeadlineSubj, setSavingDeadlineSubj] = useState("");
   const [importMsg, setImportMsg] = useState("");
   const importInputRef = useRef(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [focusMode, setFocusMode] = useState(false);
   const [showDashboard, setShowDashboard] = useState(false);
   const [showOutput, setShowOutput] = useState(true);
   const [outputBlocks, setOutputBlocks] = useState([]);
@@ -118,11 +76,12 @@ export default function App() {
 
   const [active, setActive] = useState(null);
   const [mode, setMode] = useState("normal");
+  const [lives, setLives] = useState(MAX_LIVES);
   const [allowRenames, setAllowRenames] = useState(true);
   const [attemptId, setAttemptId] = useState(null);
   const [startingAttempt, setStartingAttempt] = useState(false);
   const [typingActive, setTypingActive] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const [command, setCommand] = useState("");
   const [commandError, setCommandError] = useState("");
@@ -137,6 +96,7 @@ export default function App() {
   const editorRef = useRef(null);
   const monacoRef = useRef(null);
   const editorBoxRef = useRef(null);
+  const activeRef = useRef(null);
   const modeRef = useRef(mode);
   const attemptIdRef = useRef(attemptId);
   const typingStartedAtRef = useRef(null);
@@ -144,9 +104,38 @@ export default function App() {
   const keystrokeCountRef = useRef(0);
   const attemptSeqRef = useRef(0);
   const isRevertingRef = useRef(false);
+  const checkRef = useRef(null);
 
+  activeRef.current = active;
   modeRef.current = mode;
   attemptIdRef.current = attemptId;
+
+  const isDark = themePref === "dark" || (themePref === "auto" && systemDark);
+
+  useEffect(() => {
+    const onFocus = focusMode && Boolean(user) && !showDashboard;
+    document.body.classList.toggle("focus", onFocus);
+    return () => document.body.classList.remove("focus");
+  }, [focusMode, user, showDashboard]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themePref === "auto") {
+      root.removeAttribute("data-theme");
+      localStorage.removeItem("recall_theme");
+    } else {
+      root.setAttribute("data-theme", themePref);
+      localStorage.setItem("recall_theme", themePref);
+    }
+  }, [themePref]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   function handleUnauthorized() {
     setUser(null);
@@ -173,8 +162,12 @@ export default function App() {
     try {
       const r = await fetch("/api/programs");
       if (r.status === 401) return handleUnauthorized();
-      setPrograms(await r.json());
+      const list = await r.json();
+      setPrograms(list);
       await refreshProgress();
+      if (list.length > 0 && !activeRef.current) {
+        await startAttempt(list[0], "normal", allowRenames);
+      }
     } catch {
       setCommandError("Can't reach the backend. Is it running?");
     }
@@ -195,7 +188,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 15000);
+    const id = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(id);
   }, []);
 
@@ -205,7 +198,7 @@ export default function App() {
       if (typingStartedAtRef.current) {
         setElapsedSeconds((Date.now() - typingStartedAtRef.current) / 1000);
       }
-    }, 250);
+    }, 500);
     return () => clearInterval(id);
   }, [typingActive]);
 
@@ -235,7 +228,7 @@ export default function App() {
       e.preventDefault();
       e.stopPropagation();
       if (e.type === "paste" || e.type === "drop") {
-        flagBlockedPaste("Paste/drop blocked in strict mode. Start a new attempt to qualify for completion.");
+        flagBlockedPaste("Paste/drop blocked in strict mode. Start a new attempt to qualify.");
       }
     };
 
@@ -244,7 +237,7 @@ export default function App() {
       if (e.inputType === "insertFromPaste" || e.inputType === "insertFromDrop") {
         e.preventDefault();
         e.stopPropagation();
-        flagBlockedPaste("Paste blocked in strict mode. Start a new attempt to qualify for completion.");
+        flagBlockedPaste("Paste blocked in strict mode. Start a new attempt to qualify.");
       }
     };
 
@@ -319,25 +312,40 @@ export default function App() {
     clearMarkers();
   }
 
+  async function fetchNormalReference(pid, id, seq) {
+    try {
+      const r = await fetch(`/api/programs/${pid}/reference?attempt_id=${encodeURIComponent(id)}`);
+      if (r.status === 401) return handleUnauthorized();
+      if (!r.ok) return;
+      const data = await r.json();
+      if (seq === attemptSeqRef.current) {
+        setReference(data.code);
+      }
+    } catch {
+      // User can retry via Show ref
+    }
+  }
+
   async function startAttempt(program, nextMode, nextAllowRenames = allowRenames) {
     const seq = ++attemptSeqRef.current;
     setShowDashboard(false);
     setActive(program);
     setMode(nextMode);
+    setLives(MAX_LIVES);
     setAllowRenames(nextAllowRenames);
     modeRef.current = nextMode;
     setAttemptId(null);
     attemptIdRef.current = null;
     setStartingAttempt(true);
     setTypingActive(false);
-    setElapsedSeconds(null);
+    setElapsedSeconds(0);
     typingStartedAtRef.current = null;
     keystrokeCountRef.current = 0;
     setResult(null);
     setReference(null);
     setOutputBlocks([]);
     setZoomedImg(null);
-    setShowOutput(nextMode === "normal");
+    setShowOutput(true);
     setCommandError("");
     setActionError("");
     setStrictNotice("");
@@ -364,7 +372,10 @@ export default function App() {
       }
       setAttemptId(data.attempt_id);
       attemptIdRef.current = data.attempt_id;
-      setOutputBlocks(nextMode === "normal" ? (data.output || []) : []);
+      if (nextMode === "normal") {
+        setOutputBlocks(data.output || []);
+        fetchNormalReference(program.id, data.attempt_id, seq);
+      }
     } catch {
       if (seq === attemptSeqRef.current) {
         setActionError("Can't reach the backend server.");
@@ -399,7 +410,7 @@ export default function App() {
       select(p);
       setCommand("");
     } else {
-      setCommandError(`No program matches "${command}". Try e.g. cn 1, cn 1 udp, cn 10 client, or aiml 3.`);
+      setCommandError(`No program matches "${command}". Try: cn 1, cn 1 udp, or aiml 3.`);
     }
   }
 
@@ -416,7 +427,7 @@ export default function App() {
         startColumn: 1,
         endColumn: model.getLineMaxColumn(line),
         severity: i.kind === "missing" ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error,
-        message: describe(i),
+        message: describeIssue(i),
       };
     });
     monaco.editor.setModelMarkers(model, "recall", markers);
@@ -466,6 +477,8 @@ export default function App() {
           setShowOutput(true);
         }
         refreshProgress();
+      } else if (data.mode === "strict" && (!data.clean || data.disqualified_reason)) {
+        setLives((v) => Math.max(0, v - 1));
       }
     } catch {
       setActionError("Can't reach the backend server.");
@@ -512,6 +525,25 @@ export default function App() {
     }
   }
 
+  async function updateSubjectDeadline(subjectKey, nextIso) {
+    setSavingDeadlineSubj(subjectKey);
+    try {
+      const r = await fetch("/api/rewards", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deadlines: { [subjectKey]: nextIso } }),
+      });
+      if (r.status === 401) return handleUnauthorized();
+      if (r.ok) {
+        await refreshProgress();
+      }
+    } catch {
+      setActionError("Could not update deadline.");
+    } finally {
+      setSavingDeadlineSubj("");
+    }
+  }
+
   async function handleImportBackup(e) {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -550,6 +582,10 @@ export default function App() {
     editorRef.current = editor;
     monacoRef.current = monaco;
 
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      checkRef.current?.();
+    });
+
     editor.onKeyDown((e) => {
       const isModifierOnly =
         e.keyCode === monaco.KeyCode.Shift ||
@@ -568,7 +604,7 @@ export default function App() {
           e.preventDefault();
           e.stopPropagation();
           if (isPasteKey) {
-            flagBlockedPaste("Paste shortcut blocked in strict mode. Start a new attempt to qualify for completion.");
+            flagBlockedPaste("Paste shortcut blocked in strict mode. Start a new attempt to qualify.");
           }
           return;
         }
@@ -590,7 +626,7 @@ export default function App() {
         return;
       }
       if (e.changes.some((c) => c.text.length > LARGE_INSERT_LIMIT)) {
-        flagBlockedPaste("Large text insert (>20 chars) undone in strict mode. Start a new attempt to qualify for completion.");
+        flagBlockedPaste("Large insert (>20 chars) undone in strict mode. Start a new attempt to qualify.");
         queueMicrotask(() => {
           isRevertingRef.current = true;
           try {
@@ -604,27 +640,57 @@ export default function App() {
   }
 
   if (!authChecked) {
-    return <div className="auth-shell"><p className="empty">Loading...</p></div>;
+    return (
+      <div className="auth-shell">
+        <div className="box pad px">LOADING RECALL.LAB...</div>
+      </div>
+    );
   }
 
   if (!user) {
     return (
       <div className="auth-shell">
-        <form onSubmit={onLogin} className="auth-card">
-          <h1>Lab Recall</h1>
-          <p className="meta">Sign in to track your strict-mode rounds and rewards.</p>
-          <label htmlFor="u">Username</label>
-          <input id="u" value={loginUser} onChange={(e) => setLoginUser(e.target.value)} autoComplete="username" required />
-          <label htmlFor="p">Password</label>
-          <input id="p" type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} autoComplete="current-password" required />
-          {loginError && <p className="err">{loginError}</p>}
-          {devDefaultAuth && (
-            <p className="dev-hint">Dev defaults: <code>user1</code> or <code>user2</code> / password: <code>labrecall</code></p>
-          )}
-          <button type="submit" className="primary" disabled={loginBusy}>
-            {loginBusy ? "Signing in..." : "Sign in"}
-          </button>
-        </form>
+        <div className="box auth-box">
+          <div className="win-title">
+            <i className="dot" />
+            <i className="dot" />
+            <span className="t px">RECALL.LAB · SIGN IN</span>
+          </div>
+          <div className="pad">
+            <form onSubmit={onLogin} className="auth-form">
+              <h1>RECALL.LAB</h1>
+              <p>Sign in to practice lab programs and track your 3 strict rounds.</p>
+              <label htmlFor="u">Username</label>
+              <input
+                id="u"
+                value={loginUser}
+                onChange={(e) => setLoginUser(e.target.value)}
+                autoComplete="username"
+                required
+              />
+              <label htmlFor="p">Password</label>
+              <input
+                id="p"
+                type="password"
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+              {loginError && <div className="msg lose">{loginError}</div>}
+              {devDefaultAuth && (
+                <p className="dev-hint">
+                  Dev accounts: <code>user1</code> / <code>user2</code> · password <code>labrecall</code>
+                </p>
+              )}
+              <div className="mt">
+                <button type="submit" className="btn" disabled={loginBusy}>
+                  {loginBusy ? "SIGNING IN..." : "SIGN IN"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
     );
   }
@@ -633,417 +699,539 @@ export default function App() {
   const counts = progressData.counts || {};
   const latestProgress = progressData.latest || {};
   const bestProgress = progressData.best || {};
-  const scoreboard = progressData.scoreboard || {};
-  const totalGoal = progressData.total_goal || programs.length * 3;
+  const targetRounds = progressData.target_rounds || 3;
+  const totalGoal = progressData.total_goal || programs.length * targetRounds;
   const cappedDone = progressData.capped_done || 0;
-  const paceLine = formatCountdownAndPace(progressData.deadline, cappedDone, totalGoal, nowMs);
+  const subjectsMap = progressData.subjects || {};
+  const deadlinesMap = progressData.deadlines || {};
+  const overrideMins = getOverrideMinsMap();
+
+  const subjectTimers = subjects
+    .map((s) => {
+      const count = programs.filter((p) => p.subject === s).length;
+      const info = subjectsMap[s] || {};
+      const done = info.capped_done ?? 0;
+      const goal = info.total_goal ?? count * targetRounds;
+      const deadline = info.deadline || deadlinesMap[s] || progressData.deadline;
+      const ov = s in overrideMins ? overrideMins[s] : overrideMins.global;
+      return {
+        subject: s,
+        label: s.toUpperCase(),
+        done,
+        goal,
+        roundsDone: info.rounds_done ?? 0,
+        deadline,
+        state: getSubjectTimerState({
+          subject: s,
+          label: s.toUpperCase(),
+          done,
+          goal,
+          deadlineIso: deadline,
+          nowMs,
+          overrideMins: ov,
+        }),
+      };
+    })
+    .sort((a, b) => new Date(a.deadline || 0).getTime() - new Date(b.deadline || 0).getTime());
+
+  const subjectTimerByKey = Object.fromEntries(subjectTimers.map((t) => [t.subject, t]));
   const lastDone = active ? latestProgress[active.id] : null;
   const bestDone = active ? bestProgress[active.id] : null;
   const isStrict = mode === "strict";
   const hasOutput = outputBlocks.length > 0;
-  const scoreboardRows = Object.values(scoreboard).sort((a, b) => b.total_points - a.total_points);
+  const curBadge = active ? `${active.subject.toUpperCase()}-${active.number}` : "---";
+  const goalPct = totalGoal ? Math.min(100, Math.round((100 * cappedDone) / totalGoal)) : 0;
+  const themeBtnLabel = isDark ? "LIGHT MODE" : "NIGHT MODE";
+  checkRef.current = () => {
+    if (!busy && !startingAttempt && attemptId && code.trim() && !result?.completed) {
+      check();
+    }
+  };
 
   return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand-row">
-          <h1>Lab Recall</h1>
-          <div className="brand-actions">
-            <button
-              type="button"
-              className={showDashboard ? "dash-btn on" : "dash-btn"}
-              onClick={() => setShowDashboard((v) => !v)}
-            >
-              Dashboard
-            </button>
-            <button type="button" className="dash-btn" onClick={onLogout} title={`Signed in as ${user}`}>
-              Logout
-            </button>
+    <div className="wrap">
+      <header className="box bar px">
+        <div className="hearts-wrap">
+          <div className="hearts" aria-label={`Lives: ${lives} of ${MAX_LIVES}`}>
+            {[0, 1, 2].map((i) => (
+              <span key={i} className={`heart${i < lives ? "" : " off"}`} />
+            ))}
           </div>
+          <span className="stat">
+            {user.toUpperCase()} · R{progressData.rounds_done || 0}/3
+          </span>
         </div>
 
-        <div className="profile-box">
-          <div className="user-line">
-            <strong>{user}</strong>
-            <span>Round {progressData.rounds_done || 0}/3</span>
-          </div>
-          <div className="goal-bar" title={`${cappedDone} of ${totalGoal} completions`}>
-            <div className="goal-fill" style={{ width: `${totalGoal ? Math.round((100 * cappedDone) / totalGoal) : 0}%` }} />
-          </div>
-          <div className="pace-line">{cappedDone} of {totalGoal} done · {paceLine}</div>
-          <div className="mini-stats">
-            <span><strong>{progressData.total_points || 0}</strong> pts</span>
-            <span><strong>{progressData.streak_days || 0}d</strong> streak</span>
-          </div>
+        <div className="stat">PROGRAM {curBadge}</div>
+
+        <div className="hud-actions">
+          <span className="stat">SCORE: {String(progressData.total_points || 0).padStart(4, "0")}</span>
+          <button
+            type="button"
+            className="btn alt sm"
+            aria-pressed={showDashboard}
+            onClick={() => setShowDashboard((v) => !v)}
+          >
+            {showDashboard ? "WORKSPACE" : "DASHBOARD"}
+          </button>
+          <button type="button" className="btn alt sm" onClick={onLogout}>
+            LOGOUT
+          </button>
         </div>
+      </header>
 
-        <form onSubmit={onCommand} className="command">
-          <label htmlFor="cmd">Which program?</label>
-          <input id="cmd" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="cn 1  or  aiml 3" autoComplete="off" />
-          {commandError && <p className="err">{commandError}</p>}
-        </form>
+      <section className="box hero">
+        <div className="hero-copy">
+          <h1>RECALL.LAB</h1>
+          <p>Type it from memory. Find the first wrong line, fix it, and repeat until you can do it cold.</p>
+        </div>
+        <DeadlineTimers
+          timers={subjectTimers}
+          onUpdateDeadline={updateSubjectDeadline}
+          savingSubject={savingDeadlineSubj}
+        />
+      </section>
 
-        <nav>
-          {subjects.map((s) => (
-            <div key={s} className="group">
-              <h2>{s}</h2>
-              {programs.filter((p) => p.subject === s).map((p) => {
-                const count = counts[p.id] || 0;
-                const isOn = !showDashboard && active?.id === p.id;
-                return (
-                  <button key={p.id} className={isOn ? "item on" : "item"} onClick={() => select(p)}>
-                    <span className="num">{p.number}</span>
-                    <span className="title">{p.title}</span>
-                    <span className="pips" title={`${count}/3 strict completions`}>
-                      {[1, 2, 3].map((pip) => (
-                        <span key={pip} className={count >= pip ? "pip on" : "pip"} />
-                      ))}
-                    </span>
-                  </button>
-                );
-              })}
+      <div className="grid">
+        <aside className="box side">
+          <div className="win-title">
+            <i className="dot" />
+            <i className="dot" />
+            <span className="t px">Programs</span>
+          </div>
+          <div className="pad">
+            <div className="sub" style={{ marginTop: 0 }}>
+              Goal: {targetRounds} clean runs each
             </div>
-          ))}
-        </nav>
-      </aside>
-
-      <main className="main">
-        {showDashboard ? (
-          <section className="dashboard">
-            <header className="bar">
-              <div>
-                <h2>Scoreboard &amp; 3-Round Challenge</h2>
-                <p className="meta">
-                  Signed in as <strong>{user}</strong> · {cappedDone} of {totalGoal} done · {paceLine}
-                  {progressData.storage && (
-                    <> · Stored in <code>{progressData.storage.progress_file}</code> ({progressData.storage.mounted ? "mounted volume" : "local disk"})</>
-                  )}
-                </p>
-              </div>
-              <div className="actions">
-                <a className="ghost export-link" href="/api/progress/export" download>Export progress</a>
-                <button type="button" className="ghost" onClick={() => importInputRef.current?.click()}>Import backup</button>
-                <input
-                  ref={importInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  style={{ display: "none" }}
-                  onChange={handleImportBackup}
-                />
-                {active && (
-                  <button className="ghost" onClick={() => setShowDashboard(false)}>Back to editor</button>
-                )}
-              </div>
-            </header>
-            {importMsg && <p className="notice">{importMsg}</p>}
-
-            <div className="stat-cards">
-              <div className="stat-card">
-                <span className="stat-label">Total Score</span>
-                <strong className="stat-val">{progressData.total_points || 0} pts</strong>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">3-Round Goal</span>
-                <strong className="stat-val">{cappedDone} / {totalGoal}</strong>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Rounds Completed</span>
-                <strong className="stat-val">{progressData.rounds_done || 0} / 3</strong>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Daily Streak</span>
-                <strong className="stat-val">{progressData.streak_days || 0} day{progressData.streak_days === 1 ? "" : "s"}</strong>
-              </div>
+            <div className="meter" title={`${cappedDone} of ${totalGoal} runs done`}>
+              <i style={{ width: `${goalPct}%` }} />
+            </div>
+            <div className="hint">
+              {cappedDone} of {totalGoal} runs done
             </div>
 
-            <div className="dash-section">
-              <h3>Round Milestones &amp; Custom Rewards</h3>
-              <form onSubmit={saveRewards} className="rewards-grid">
-                {[1, 2, 3].map((rNum) => {
-                  const key = `round_${rNum}`;
-                  const unlocked = (progressData.rounds_done || 0) >= rNum;
-                  const bonus = progressData.round_bonuses?.[String(rNum)] || 0;
-                  return (
-                    <div key={rNum} className={unlocked ? "reward-card unlocked" : "reward-card"}>
-                      <div className="reward-top">
-                        <strong>Round {rNum} (+{bonus} pts)</strong>
-                        <span className={unlocked ? "status-pill open" : "status-pill"}>
-                          {unlocked ? "Unlocked" : "Locked"}
-                        </span>
-                      </div>
-                      <input
-                        value={rewardDrafts[key] || ""}
-                        onChange={(e) => setRewardDrafts((prev) => ({ ...prev, [key]: e.target.value }))}
-                        placeholder={`Your Round ${rNum} reward`}
-                      />
-                    </div>
-                  );
-                })}
-                <div className="rewards-save-row">
-                  <button type="submit" className="ghost">Save rewards</button>
-                  {rewardSavedMsg && <span className="good">{rewardSavedMsg}</span>}
-                </div>
-              </form>
-            </div>
+            <form onSubmit={onCommand} className="command">
+              <label htmlFor="cmd">Jump to program</label>
+              <input
+                id="cmd"
+                value={command}
+                onChange={(e) => {
+                  setCommand(e.target.value);
+                  setCommandError("");
+                }}
+                placeholder="cn program 1 / aiml 3"
+              />
+              {commandError && <div className="msg lose">{commandError}</div>}
+            </form>
 
-            <div className="dash-section">
-              <h3>Scoreboard</h3>
-              <table className="dash-table">
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Score</th>
-                    <th>3-Round Progress</th>
-                    <th>Rounds</th>
-                    <th>Streak</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scoreboardRows.map((row) => (
-                    <tr key={row.user} className={row.user === user ? "active-row" : ""}>
-                      <td><strong>{row.user}</strong></td>
-                      <td>{row.total_points} pts</td>
-                      <td>{row.capped_done} / {row.total_goal}</td>
-                      <td>{row.rounds_done} / 3</td>
-                      <td>{row.streak_days}d</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="dash-section">
-              <h3>Programs &amp; Best Times ({user})</h3>
-              <table className="dash-table">
-                <thead>
-                  <tr>
-                    <th>Program</th>
-                    <th>Completions</th>
-                    <th>Best Time</th>
-                    <th>Par</th>
-                    <th>Last Points</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {programs.map((p) => {
-                    const cnt = counts[p.id] || 0;
-                    const b = bestProgress[p.id];
-                    const l = latestProgress[p.id];
-                    return (
-                      <tr key={p.id}>
-                        <td>
-                          <button type="button" className="link-btn" onClick={() => select(p)}>
-                            {p.subject.toUpperCase()} {p.number} · {p.title}
-                          </button>
-                        </td>
-                        <td>{cnt} / 3</td>
-                        <td>{b ? formatDuration(b.duration_seconds) : "—"}</td>
-                        <td>{formatDuration(p.par_seconds)}</td>
-                        <td>{l ? `+${l.points} pts` : "—"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        ) : !active ? (
-          <p className="empty">Pick a program on the left, or type its name above, then write it out from memory.</p>
-        ) : (
-          <>
-            <header className="bar">
-              <div>
-                <div className="title-row">
-                  <h2>{active.title}</h2>
-                  {isStrict && <span className="badge-strict">strict</span>}
-                  <span className={typingActive ? "timer-pill running" : "timer-pill"} title="Timer starts at your first keystroke">
-                    {elapsedSeconds === null ? "Ready" : formatClock(elapsedSeconds)}
-                    {active.par_seconds ? ` / Par ${formatClock(active.par_seconds)}` : ""}
-                  </span>
-                </div>
-                <p className="meta">
-                  {active.subject} program {active.number} in {active.language} · {counts[active.id] || 0}/3 strict runs
-                  {bestDone && <> · Best {formatDuration(bestDone.duration_seconds)}</>}
-                  {lastDone && <> · Last {formatTimestamp(lastDone.completed_at)}</>}
-                </p>
-              </div>
-              <div className="actions">
-                <div className="mode-toggle" role="group" aria-label="Attempt mode">
-                  <button
-                    type="button"
-                    className={mode === "normal" ? "mode-btn on" : "mode-btn"}
-                    onClick={() => switchMode("normal")}
-                  >
-                    Normal
-                  </button>
-                  <button
-                    type="button"
-                    className={mode === "strict" ? "mode-btn on" : "mode-btn"}
-                    onClick={() => switchMode("strict")}
-                  >
-                    Strict
-                  </button>
-                </div>
-                <label className="rename-toggle" title={isStrict ? "Changing this in strict mode starts a fresh attempt" : "Allow consistent variable/function renames"}>
-                  <input type="checkbox" checked={allowRenames} onChange={toggleAllowRenames} disabled={startingAttempt} />
-                  <span>Allow renames</span>
-                </label>
-                {hasOutput && (
-                  <button className="ghost" onClick={() => setShowOutput((v) => !v)}>
-                    {showOutput ? "Hide output" : "Show output"}
-                  </button>
-                )}
-                {!isStrict ? (
-                  <button className="ghost" onClick={toggleReference} disabled={!attemptId || startingAttempt}>
-                    {reference === null ? "Show reference" : "Hide reference"}
-                  </button>
-                ) : (
-                  (blockedPastes > 0 || result?.completed) && (
-                    <button className="ghost" onClick={() => startAttempt(active, "strict", allowRenames)} disabled={startingAttempt}>
-                      New attempt
-                    </button>
-                  )
-                )}
-                <button
-                  className="primary"
-                  onClick={check}
-                  disabled={busy || startingAttempt || !attemptId || !code.trim() || Boolean(result?.completed)}
-                >
-                  {busy ? "Checking" : "Check my program"}
-                </button>
-              </div>
-            </header>
-
-            {actionError && <p className="err">{actionError}</p>}
-            {strictNotice && <p className="notice">{strictNotice}</p>}
-
-            <div className={hasOutput && showOutput ? "workspace split" : "workspace"}>
-              <div className="editor" ref={editorBoxRef}>
-                <Editor
-                  language={MONACO_LANG[active.language] || "plaintext"}
-                  value={code}
-                  onChange={handleEditorChange}
-                  beforeMount={(monaco) =>
-                    monaco.editor.defineTheme("recall", {
-                      base: "vs-dark",
-                      inherit: true,
-                      rules: [],
-                      colors: { "editor.background": "#172338" },
-                    })
-                  }
-                  onMount={handleEditorMount}
-                  theme="recall"
-                  options={{
-                    fontFamily: "JetBrains Mono, monospace",
-                    fontSize: 15,
-                    minimap: { enabled: false },
-                    quickSuggestions: false,
-                    suggestOnTriggerCharacters: false,
-                    wordBasedSuggestions: "off",
-                    parameterHints: { enabled: false },
-                    scrollBeyondLastLine: false,
-                    padding: { top: 12 },
-                    contextmenu: !isStrict,
-                    dragAndDrop: !isStrict,
-                    dropIntoEditor: { enabled: !isStrict },
-                  }}
-                />
-              </div>
-
-              {hasOutput && showOutput && (
-                <aside className="output-panel">
-                  <div className="output-head">Expected Output</div>
-                  <div className="output-body">
-                    {outputBlocks.map((blk, idx) =>
-                      blk.type === "image" ? (
-                        <button
-                          key={idx}
-                          type="button"
-                          className="output-img-btn"
-                          onClick={() => setZoomedImg(blk.src)}
-                          title="Click to zoom"
-                        >
-                          <img src={`/api/assets/${encodeURIComponent(blk.src)}`} alt={`${active.title} output`} />
-                        </button>
-                      ) : (
-                        <pre key={idx} className="output-text">{blk.content}</pre>
-                      )
+            {subjects.map((s) => {
+              const subjProgs = programs.filter((p) => p.subject === s);
+              const timer = subjectTimerByKey[s];
+              const subHeading = s === "cn" ? "CN / NS2" : s === "aiml" ? "AIML / Python" : s.toUpperCase();
+              return (
+                <div key={s}>
+                  <div className="sub">
+                    <span>{subHeading}</span>
+                    {timer && (
+                      <span
+                        className={`tag${
+                          timer.state.complete
+                            ? " done"
+                            : timer.state.level === "hot" || timer.state.level === "crit" || timer.state.level === "over"
+                              ? " warn"
+                              : ""
+                        }`}
+                      >
+                        {timer.state.paceText}
+                      </span>
                     )}
                   </div>
-                </aside>
-              )}
-            </div>
-
-            {reference !== null && !isStrict && <pre className="reference">{reference}</pre>}
-
-            {result && (
-              <section className="result" aria-live="polite">
-                {result.clean ? (
-                  result.completed && result.completion ? (
-                    <div className="complete-box">
-                      <p className="good">
-                        Completed (#{result.completion.breakdown?.completion_number || 1}) in {formatDuration(result.completion.duration_seconds)} ({result.completion.checks} check{result.completion.checks === 1 ? "" : "s"}) — +{result.completion.points} pts
-                      </p>
-                      <div className="breakdown">
-                        {formatBreakdown(result.completion.breakdown).map((label, idx) => (
-                          <span key={idx} className="chip">{label}</span>
-                        ))}
-                        {result.completion.unlocked_rounds?.map((ur) => (
-                          <span key={ur.round} className="chip bonus">
-                            Round {ur.round} complete! +{ur.bonus} pts · Unlocked: {progressData.rewards?.[`round_${ur.round}`]}
+                  <div className="list">
+                    {subjProgs.map((p) => {
+                      const cnt = counts[p.id] || 0;
+                      const isOn = !showDashboard && active?.id === p.id;
+                      const tagCls = cnt >= targetRounds ? "tag done" : cnt > 0 ? "tag mid" : "tag";
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="prog"
+                          aria-pressed={isOn}
+                          onClick={() => select(p)}
+                        >
+                          <span className="prog-name">
+                            {p.number}. {p.title}
                           </span>
+                          <span className={tagCls} title={`${cnt} of ${targetRounds} strict runs`}>
+                            {cnt}/{targetRounds}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        <main className="box">
+          <div className="win-title">
+            <i className="dot" />
+            <i className="dot" />
+            <span className="t px" id="wtitle">
+              {showDashboard ? "dashboard.sys" : programFileLabel(active)}
+            </span>
+          </div>
+
+          <div className="pad">
+            {showDashboard ? (
+              <DashboardView
+                user={user}
+                programs={programs}
+                progressData={progressData}
+                subjectTimers={subjectTimers}
+                rewardDrafts={rewardDrafts}
+                setRewardDrafts={setRewardDrafts}
+                rewardSavedMsg={rewardSavedMsg}
+                saveRewards={saveRewards}
+                importMsg={importMsg}
+                importInputRef={importInputRef}
+                handleImportBackup={handleImportBackup}
+                onSelectProgram={select}
+                onBackToWorkspace={() => setShowDashboard(false)}
+                themeBtnLabel={themeBtnLabel}
+                onToggleTheme={() => setThemePref(isDark ? "light" : "dark")}
+              />
+            ) : !active ? (
+              <div className="empty-box">
+                <h2 className="px">READY WHEN YOU ARE</h2>
+                <p>Select a program on the left or type a command like <code>cn program 1</code> or <code>aiml 3</code>.</p>
+              </div>
+            ) : (
+              <>
+                <div className="row">
+                  <div className="seg" role="group" aria-label="Mode">
+                    <button
+                      type="button"
+                      aria-pressed={!isStrict}
+                      onClick={() => switchMode("normal")}
+                    >
+                      NORMAL
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={isStrict}
+                      onClick={() => switchMode("strict")}
+                    >
+                      STRICT
+                    </button>
+                  </div>
+
+                  <span className={`tag${isStrict ? (blockedPastes > 0 ? " warn" : " mid") : ""}`}>
+                    {isStrict ? "reference hidden, paste off" : "reference visible"}
+                  </span>
+
+                  <label
+                    className="rename-check"
+                    title={isStrict ? "Toggling restarts strict attempt" : "Allow consistent identifier renames"}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowRenames}
+                      onChange={toggleAllowRenames}
+                      disabled={startingAttempt}
+                    />
+                    <span>Allow renames</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    aria-pressed={focusMode}
+                    onClick={() => setFocusMode((v) => !v)}
+                  >
+                    {focusMode ? "UNFOCUS" : "FOCUS"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn alt sm"
+                    onClick={() => setThemePref(isDark ? "light" : "dark")}
+                  >
+                    {themeBtnLabel}
+                  </button>
+
+                  <span className="sp px" title="Typing stopwatch (starts at first keystroke)">
+                    {typingActive || elapsedSeconds > 0 ? formatClock(elapsedSeconds) : "00:00"}
+                    {active.par_seconds ? ` / PAR ${formatClock(active.par_seconds)}` : ""}
+                  </span>
+                </div>
+
+                <div className="prog-head">
+                  <h2>{active.title}</h2>
+                  <div className="prog-meta">
+                    {active.subject} program {active.number} in {active.language} · {counts[active.id] || 0}/{targetRounds} strict runs
+                    {bestDone && <> · best {formatDuration(bestDone.duration_seconds)}</>}
+                    {lastDone && <> · last {formatTimestamp(lastDone.completed_at)}</>}
+                  </div>
+                </div>
+
+                {actionError && (
+                  <div className="say bad">
+                    * Action could not complete.
+                    <small>{actionError}</small>
+                  </div>
+                )}
+                {strictNotice && (
+                  <div className="say bad">
+                    * Paste protection triggered.
+                    <small>{strictNotice}</small>
+                  </div>
+                )}
+
+                <div className="panes">
+                  <div className="box pane-box">
+                    <div className="win-title">
+                      <span className="t px">Your code</span>
+                    </div>
+                    <div className="pane-editor" ref={editorBoxRef}>
+                      <Editor
+                        language={MONACO_LANG[active.language] || "plaintext"}
+                        value={code}
+                        onChange={handleEditorChange}
+                        beforeMount={(monaco) => {
+                          monaco.editor.defineTheme("recall-code-light", {
+                            base: "vs-dark",
+                            inherit: true,
+                            rules: [],
+                            colors: {
+                              "editor.background": "#141c15",
+                              "editor.foreground": "#e8f3e3",
+                              "editor.lineHighlightBackground": "#1f2b20",
+                              "editorCursor.foreground": "#dfe4b4",
+                              "editorLineNumber.foreground": "#7d937e",
+                            },
+                          });
+                          monaco.editor.defineTheme("recall-code-dark", {
+                            base: "vs-dark",
+                            inherit: true,
+                            rules: [],
+                            colors: {
+                              "editor.background": "#05090a",
+                              "editor.foreground": "#d6f2c4",
+                              "editor.lineHighlightBackground": "#141a1b",
+                              "editorCursor.foreground": "#6cc4f0",
+                              "editorLineNumber.foreground": "#6c8772",
+                            },
+                          });
+                        }}
+                        onMount={handleEditorMount}
+                        theme={isDark ? "recall-code-dark" : "recall-code-light"}
+                        options={{
+                          fontFamily: "'Space Mono', ui-monospace, Menlo, monospace",
+                          fontSize: focusMode ? 15 : 13,
+                          lineHeight: focusMode ? 23 : 20,
+                          tabSize: 4,
+                          insertSpaces: true,
+                          detectIndentation: false,
+                          minimap: { enabled: false },
+                          quickSuggestions: false,
+                          suggestOnTriggerCharacters: false,
+                          wordBasedSuggestions: "off",
+                          parameterHints: { enabled: false },
+                          scrollBeyondLastLine: false,
+                          padding: { top: 10, bottom: 10 },
+                          contextmenu: !isStrict,
+                          dragAndDrop: !isStrict,
+                          dropIntoEditor: { enabled: !isStrict },
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {!(focusMode && isStrict) && (
+                    <div className="box pane-box">
+                      <div className="win-title">
+                        <span className="t px">{isStrict ? "Locked" : "Reference"}</span>
+                      </div>
+                      {isStrict ? (
+                        <div className="ref hidden">Reference hidden in strict mode</div>
+                      ) : reference === null ? (
+                        <div className="ref hidden">Reference hidden — click Show ref to view</div>
+                      ) : (
+                        <pre className="ref">{reference}</pre>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="row mt">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={check}
+                    disabled={busy || startingAttempt || !attemptId || !code.trim() || Boolean(result?.completed)}
+                  >
+                    {busy ? "CHECKING..." : "CHECK"}
+                  </button>
+                  <span className="hint">Ctrl+Enter to check</span>
+                  <button
+                    type="button"
+                    className="btn alt"
+                    onClick={() => startAttempt(active, mode, allowRenames)}
+                    disabled={startingAttempt}
+                  >
+                    RESET
+                  </button>
+                  {!isStrict && (
+                    <button
+                      type="button"
+                      className="btn alt"
+                      aria-pressed={reference !== null}
+                      onClick={toggleReference}
+                      disabled={!attemptId || startingAttempt}
+                    >
+                      {reference === null ? "SHOW REF" : "HIDE REF"}
+                    </button>
+                  )}
+                  {hasOutput && (
+                    <button
+                      type="button"
+                      className="btn alt"
+                      aria-pressed={showOutput}
+                      onClick={() => setShowOutput((v) => !v)}
+                    >
+                      {showOutput ? "HIDE OUTPUT" : "SHOW OUTPUT"}
+                    </button>
+                  )}
+                </div>
+
+                {result && (
+                  <section aria-live="polite">
+                    {result.clean ? (
+                      result.completed && result.completion ? (
+                        <>
+                          <div className="say ok">
+                            * Clean run. +{result.completion.points} pts in{" "}
+                            {formatDuration(result.completion.duration_seconds)}.
+                            <small>
+                              Counted: run #{result.completion.breakdown?.completion_number || 1} ({counts[active.id] || 0} of{" "}
+                              {targetRounds} for this program).
+                            </small>
+                          </div>
+                          <div className="breakdown">
+                            {formatBreakdown(result.completion.breakdown).map((label, idx) => (
+                              <span key={idx} className="tag">
+                                {label}
+                              </span>
+                            ))}
+                            {result.completion.unlocked_rounds?.map((ur) => (
+                              <span key={ur.round} className="tag done">
+                                Round {ur.round} bonus +{ur.bonus} · {progressData.rewards?.[`round_${ur.round}`]}
+                              </span>
+                            ))}
+                          </div>
+                        </>
+                      ) : result.mode === "strict" ? (
+                        <div className="say bad">
+                          * Strict run not counted.
+                          <small>{result.disqualified_reason}</small>
+                        </div>
+                      ) : (
+                        <div className="say ok">
+                          * Clean run. Every token matches.
+                          <small>Practice run. Switch to STRICT to make it count toward {targetRounds} runs.</small>
+                        </div>
+                      )
+                    ) : (
+                      <>
+                        <div className="say bad">
+                          * {result.issues.length} {result.issues.length === 1 ? "line" : "lines"} to fix ({result.accuracy}% matched).
+                          <small>
+                            {result.mode === "strict"
+                              ? "Review the red lines, then try again. A life was used."
+                              : "Compare with the reference panel, fix the marked lines, and check again."}
+                          </small>
+                        </div>
+                        <div className="diff-box">
+                          {result.issues.map((i, k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              className={`ln ln-btn ${i.kind === "missing" ? "miss" : "bad"}`}
+                              onClick={() => goTo(i.line)}
+                            >
+                              <span>{describeIssue(i)}</span>
+                              <span className="ln-where">
+                                line {i.line}
+                                {i.ref_text ? ` · expected line ${i.ref_line}: ${i.ref_text}` : ""}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+
+                    {result.renames?.length > 0 && (
+                      <div className="diff-box">
+                        {result.renames.map((rn, idx) => (
+                          <div key={idx} className="ln ok">
+                            Renamed <code>{rn.from}</code> → <code>{rn.to}</code> (consistent rename accepted)
+                          </div>
                         ))}
                       </div>
+                    )}
+                  </section>
+                )}
+
+                <div className="sub">Expected output</div>
+                {hasOutput ? (
+                  showOutput && (
+                    <div className="out-wrap">
+                      {outputBlocks.map((blk, idx) =>
+                        blk.type === "image" ? (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="out-img-btn"
+                            onClick={() => setZoomedImg(blk.src)}
+                            title="Click to zoom"
+                          >
+                            <img src={`/api/assets/${encodeURIComponent(blk.src)}`} alt={`${active.title} output`} />
+                          </button>
+                        ) : (
+                          <pre key={idx} className="out-text">
+                            {blk.content}
+                          </pre>
+                        )
+                      )}
                     </div>
-                  ) : result.mode === "strict" ? (
-                    <p className="warn">
-                      Every token matches, but this attempt was not marked complete: {result.disqualified_reason}
-                    </p>
-                  ) : (
-                    <p className="good">Every token matches. Nice.</p>
                   )
                 ) : (
-                  <>
-                    <p className="score">{result.accuracy}% of the reference matched. {result.issues.length} thing{result.issues.length === 1 ? "" : "s"} to fix.</p>
-                    <ul>
-                      {result.issues.map((i, k) => (
-                        <li key={k} className={`issue ${i.kind}`}>
-                          <button onClick={() => goTo(i.line)}>
-                            <span className="what">
-                              {i.kind === "missing" && <>Missing <code>{i.expected}</code></>}
-                              {i.kind === "extra" && <>Extra <code>{i.got}</code></>}
-                              {i.kind === "moved" && <>Out of order: <code>{i.got}</code></>}
-                              {i.kind === "wrong" && <>Wrote <code>{i.got}</code>, expected <code>{i.expected}</code></>}
-                            </span>
-                            {i.note && <span className="issue-note">{i.note}</span>}
-                            <span className="where">
-                              near your line {i.line}
-                              {i.ref_text && <> · reference line {i.ref_line}: <code>{i.ref_text}</code></>}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
+                  <pre className="out-wrap">
+                    {isStrict
+                      ? "Expected output unlocks after you pass in strict mode."
+                      : "No expected output attached for this program."}
+                  </pre>
                 )}
-                {result.renames?.length > 0 && (
-                  <ul className="renames">
-                    {result.renames.map((rn, idx) => (
-                      <li key={idx} className="rename-note">
-                        You used <code>{rn.to}</code> where the reference has <code>{rn.from}</code>. Fine, just stay consistent.
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+              </>
             )}
-          </>
-        )}
-      </main>
+          </div>
+        </main>
+      </div>
 
       {zoomedImg && (
-        <div className="lightbox" onClick={() => setZoomedImg(null)} role="dialog" aria-modal="true" aria-label="Zoomed program output">
-          <button type="button" className="lightbox-close" onClick={() => setZoomedImg(null)}>Close</button>
+        <div
+          className="lightbox"
+          onClick={() => setZoomedImg(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Zoomed program output"
+        >
+          <button type="button" className="btn alt lightbox-close" onClick={() => setZoomedImg(null)}>
+            CLOSE
+          </button>
           <img
             src={`/api/assets/${encodeURIComponent(zoomedImg)}`}
             alt="Zoomed output"
