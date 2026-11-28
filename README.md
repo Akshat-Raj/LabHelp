@@ -40,10 +40,25 @@ fly deploy --ha=false
 `--ha=false` is required so Fly runs **1 Machine + 1 Volume** mounted at `/data` (`LAB_RECALL_PROGRESS_DIR=/data`, `LAB_RECALL_REQUIRE_MOUNT=1`); otherwise Fly provisions two machines with separate unshared volumes. Both users' `progress-<user>.json` files persist on that single `/data` volume across restarts and future `fly deploy --ha=false` updates. Note that Fly.io's Free plan (up to $5/mo credit, volumes max 5 GB) requires a card on file after the initial 7-day $1 trial.
 
 ### Option B: PythonAnywhere (Free tier with 512 MiB persistent disk, no card)
-1. Upload/clone the repo with `frontend/dist` already built (`cd frontend && npm run build`).
-2. Install Python dependencies: `pip install --user -r backend/requirements.txt`.
-3. In the Web tab, set your WSGI file to import `application` from `backend/wsgi.py` and set `LAB_RECALL_SECRET_KEY` and `LAB_RECALL_USERS` in your WSGI/environment config.
-4. Keep `LAB_RECALL_PROGRESS_DIR` at its default (`backend/data`), which sits on PythonAnywhere's persistent disk.
+`frontend/dist/` is committed in the repo, so you can deploy straight from PythonAnywhere's web UI:
+1. Open a Bash console on PythonAnywhere and clone + install:
+   ```bash
+   git clone https://github.com/Akshat-Raj/LabHelp.git
+   pip install --user -r LabHelp/backend/requirements.txt
+   ```
+2. In the **Web** tab, click **Add a new web app** → **Manual configuration** → **Python 3.11** (or 3.10).
+3. Click the **WSGI configuration file** link and replace its contents with (updating `<your-username>`, secret, and passwords):
+   ```python
+   import os
+   import sys
+
+   sys.path.insert(0, "/home/<your-username>/LabHelp/backend")
+   os.environ["LAB_RECALL_SECRET_KEY"] = "replace-with-random-secret"
+   os.environ["LAB_RECALL_USERS"] = "you:yourpass,friend:friendpass"
+
+   from wsgi import application
+   ```
+4. Click **Reload** on the Web tab and open `https://<your-username>.pythonanywhere.com`. Progress files save to `LabHelp/backend/data/progress-<user>.json` on persistent disk.
 
 ### Required Environment Variables (`LAB_RECALL_ENV=production`)
 - `LAB_RECALL_SECRET_KEY`: random secret for signed session cookies.
