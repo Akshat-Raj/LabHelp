@@ -1,0 +1,10 @@
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+*.pyc
+.venv/
+.git/
+.env
+*.pdf
+backend/data/progress-*.json
+backend/data/*.tmp

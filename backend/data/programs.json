@@ -1,0 +1,446 @@
+[
+  {
+    "id": "cn-1-tcp",
+    "subject": "cn",
+    "number": 1,
+    "title": "3-Node TCP Point-to-Point (P1tcp.tcl)",
+    "language": "tcl",
+    "code": "# Simulation parameters setup\nset val(stop) 6.0; #stopping time of the simulation\n\n# Initialization\n# Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file\nset tracefile [open 1.tr w]\n$ns trace-all $tracefile\n\n# Open the NAM trace file\nset namfile [open 1.nam w]\n$ns namtrace-all $namfile\n\n# Nodes Definition\n# Create 3 nodes\nset n1 [$ns node]\nset n2 [$ns node]\nset n3 [$ns node]\n\n# Links Definition\n# Create links between nodes\n$ns duplex-link $n1 $n2 1000Kb 60ms DropTail\n$ns queue-limit $n1 $n2 14\n# Change the values below for the table\n$ns duplex-link $n2 $n3 500Kb 60ms DropTail\n$ns queue-limit $n2 $n3 4\n$ns duplex-link-op $n1 $n2 queuePos 0.5\n$ns duplex-link-op $n2 $n3 queuePos 0.2\n\n# Agents Definition\n# Setup a TCP connection\nset tcp0 [new Agent/TCP]\n$ns attach-agent $n1 $tcp0\nset sink1 [new Agent/TCPSink]\n$ns attach-agent $n3 $sink1\n$ns connect $tcp0 $sink1\n$tcp0 set packetSize_ 1500\n\n# Applications Definition\n# Setup a FTP Application over TCP connection\nset ftp0 [new Application/FTP]\n$ftp0 attach-agent $tcp0\n$ns at 0.2 \"$ftp0 start\"\n$ns at 5.0 \"$ftp0 stop\"\n\n# Termination\n# Define a 'finish' procedure\nproc finish {} {\n    global ns tracefile namfile\n    $ns flush-trace\n    close $tracefile\n    close $namfile\n    exec nam 1.nam &\n    exit 0\n}\n\n$ns at $val(stop) \"$ns nam-end-wireless $val(stop)\"\n$ns at $val(stop) \"finish\"\n$ns at $val(stop) \"puts \\\"done\\\" ; $ns halt\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "No of packets dropped: 5"
+      },
+      {
+        "type": "image",
+        "src": "cn-1-tcp-out-1.png"
+      },
+      {
+        "type": "text",
+        "content": "By changing the bandwidth at destination node:\nBandwidth | Queue Size | No. of Packets dropped\n500 Kb    | 4          | 5\n1 Mb      | 4          | 0\n100 Kb    | 4          | 10\n800 Kb    | 4          | 1\n300 Kb    | 4          | 6\n\nBy changing the Queue size at destination node:\nBandwidth | Queue Size | No. of Packets dropped\n100 Kb    | 4          | 10\n100 Kb    | 6          | 11\n100 Kb    | 10         | 7\n100 Kb    | 14         | 3\n100 Kb    | 16         | 1"
+      }
+    ]
+  },
+  {
+    "id": "cn-1-tcp-awk",
+    "subject": "cn",
+    "number": 1,
+    "title": "3-Node TCP Dropped Packets (P1tcp.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    count=0;\n    total=0;\n}\n{\n    event=$1;\n    if(event==\"d\") {\n        count++;\n    }\n}\nEND {\n    printf(\"No of packets dropped: %d\\n\",count);\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "No of packets dropped: 5"
+      }
+    ]
+  },
+  {
+    "id": "cn-1-udp",
+    "subject": "cn",
+    "number": 1,
+    "title": "3-Node UDP Point-to-Point (P1udp.tcl)",
+    "language": "tcl",
+    "code": "# Initialization\n# Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file\nset tf [open lab1.tr w]\n$ns trace-all $tf\n\n# Open the NAM trace file\nset nf [open lab1.nam w]\n$ns namtrace-all $nf\n\n# The below code is used to create the nodes.\nset n0 [$ns node]\nset n1 [$ns node]\nset n2 [$ns node]\n\n# This is used to give color to the flow of packets.\n$ns color 1 \"red\"\n$ns color 2 \"blue\"\n$n0 label \"Source/udp0\"\n$n1 label \"Source/udp1\"\n$n2 label \"destination\"\n\n# Providing the link\n$ns duplex-link $n0 $n2 10kb 100ms DropTail\n# Change\n$ns duplex-link $n1 $n2 10kb 10ms DropTail\n\n# Set the queue size b/w the nodes\n$ns set queue-limit $n0 $n2 5\n# Change\n$ns set queue-limit $n1 $n2 5\n\n# Agents Definition\n# Setup a UDP connection\nset udp0 [new Agent/UDP]\nset udp1 [new Agent/UDP]\n$ns attach-agent $n0 $udp0\n$ns attach-agent $n1 $udp1\n\n# Applications Definition\n# Setup a CBR Application over UDP connection\nset cbr0 [new Application/Traffic/CBR]\nset cbr1 [new Application/Traffic/CBR]\n$cbr0 attach-agent $udp0\n$cbr1 attach-agent $udp1\n\nset null0 [new Agent/Null]\n$ns attach-agent $n2 $null0\n\n# The below code sets the udp0 packets to red and udp1 packets to blue color\n$udp0 set class_ 1\n$udp1 set class_ 2\n\n# The below code is used to connect the agents.\n$ns connect $udp0 $null0\n$ns connect $udp1 $null0\n\n# The below code is used to set the packet size to 500\n$cbr0 set packetSize_ 500Mb\n$cbr1 set packetSize_ 500Mb\n\n# The below code is used to set the interval of the packets,\n$cbr0 set interval_ 0.01\n$cbr1 set interval_ 0.01\n\n# Termination\n# Define a 'finish' procedure\nproc finish {} {\n    global ns nf tf\n    $ns flush-trace\n    exec nam lab1.nam &\n    close $tf\n    close $nf\n    exit 0\n}\n\n$ns at 0.1 \"$cbr0 start\"\n$ns at 0.1 \"$cbr1 start\"\n$ns at 9.5 \"$cbr0 stop\"\n$ns at 10.0 \"$cbr1 stop\"\n$ns at 10.0 \"finish\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The Total no of Packets Dropped due to Congestion: 1785"
+      },
+      {
+        "type": "image",
+        "src": "cn-1-udp-out-1.png"
+      },
+      {
+        "type": "text",
+        "content": "By changing the bandwidth at destination node:\nBandwidth | Queue Size | No. of Packets dropped\n10 Kb     | 5          | 1785\n100 Kb    | 5          | 1562\n200 Kb    | 5          | 1315\n300 Kb    | 5          | 1067\n500 Kb    | 5          | 868\n\nBy changing the Queue size at destination node:\nBandwidth | Queue Size | No. of Packets dropped\n10 Kb     | 3          | 1574\n10 Kb     | 5          | 1574\n10 Kb     | 7          | 1574\n10 Kb     | 9          | 1574\n10 Kb     | 11         | 1574"
+      }
+    ]
+  },
+  {
+    "id": "cn-1-udp-awk",
+    "subject": "cn",
+    "number": 1,
+    "title": "3-Node UDP Dropped Packets (P1udp.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    count=0;\n}\n{\n    if($1==\"d\")\n        count++;\n}\nEND {\n    printf(\"The Total no of Packets Dropped due to Congestion : %d\\n\", count)\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The Total no of Packets Dropped due to Congestion: 1785"
+      }
+    ]
+  },
+  {
+    "id": "cn-2",
+    "subject": "cn",
+    "number": 2,
+    "title": "4-Node TCP & UDP Simulation (P2.tcl)",
+    "language": "tcl",
+    "code": "# Initialization, Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file\nset tf [open p2.tr w]\n$ns trace-all $tf\n\n# Open the NAM trace file\nset nf [open p2.nam w]\n$ns namtrace-all $nf\n\n# The below code is used to create the nodes.\nset n0 [$ns node]\nset n1 [$ns node]\nset n2 [$ns node]\nset n3 [$ns node]\n\n# The below code is used to give color and label the nodes.\n$ns color 1 \"red\"\n$ns color 2 \"blue\"\n$n0 label \"Source/TCP\"\n$n1 label \"Source/UDP\"\n$n2 label \"Router\"\n$n3 label \"Destination\"\n\n# Providing the link\n# Change\n$ns duplex-link $n0 $n2 100Mb 1ms DropTail\n# Change\n$ns duplex-link $n1 $n2 100Mb 1ms DropTail\n$ns duplex-link $n2 $n3 100Mb 1ms DropTail\n\n# Agent & Application Definition of TCP Connection\nset tcp0 [new Agent/TCP]\n$ns attach-agent $n0 $tcp0\nset ftp0 [new Application/FTP]\n$ftp0 attach-agent $tcp0\nset sink3 [new Agent/TCPSink]\n$ns attach-agent $n3 $sink3\n\n# Agent & Application Definition of UDP Connection\nset udp1 [new Agent/UDP]\n$ns attach-agent $n1 $udp1\nset cbr1 [new Application/Traffic/CBR]\n$cbr1 attach-agent $udp1\nset null3 [new Agent/Null]\n$ns attach-agent $n3 $null3\n\n# The below code is used to set the packet size and interval size of packets\n$ftp0 set packetSize_ 500Mb\n# Change\n$ftp0 set interval_ 0.01\n$cbr1 set packetSize_ 500Mb\n# Change\n$cbr1 set interval_ 0.01\n\n# To set color to packets\n$tcp0 set class_ 1\n$udp1 set class_ 2\n\n# The below code is used to connect the agents\n$ns connect $tcp0 $sink3\n$ns connect $udp1 $null3\n\n# Termination defining a 'finish' procedure\nproc finish {} {\n    global ns nf tf\n    $ns flush-trace\n    exec nam p2.nam &\n    close $nf\n    close $tf\n    exit 0\n}\n\n$ns at 0.1 \"$cbr1 start\"\n$ns at 0.2 \"$ftp0 start\"\n$ns at 9.5 \"$cbr1 stop\"\n$ns at 10.0 \"finish\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Total number of packets sent by TCP: 46891\nTotal number of packets sent by UDP: 941"
+      },
+      {
+        "type": "image",
+        "src": "cn-2-out-1.png"
+      },
+      {
+        "type": "text",
+        "content": "By changing the Bandwidth & Interval Size at source node:\nBandwidth | Packet Interval | TCP Packets Sent | UDP Packets Sent\n100 Mb    | 0.01            | 46891            | 941\n100 Mb    | 0.001           | 46887            | 9400\n200 Mb    | 0.01            | 47380            | 941\n200 Mb    | 0.001           | 47377            | 9400"
+      }
+    ]
+  },
+  {
+    "id": "cn-2-awk",
+    "subject": "cn",
+    "number": 2,
+    "title": "4-Node TCP & UDP Packet Count (P2.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    tcp=0;\n    udp=0;\n}\n{\n    if($1==\"r\"&&$3==\"2\"&&$4==\"3\"&&$5==\"tcp\")\n        tcp++;\n    if($1==\"r\"&&$3==\"2\"&&$4==\"3\"&&$5==\"cbr\")\n        udp++;\n}\nEND {\n    printf(\"\\n Total number of packets sent by TCP : %d\\n\",tcp);\n    printf(\"\\n Total number of packets sent by UDP : %d\\n\",udp);\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Total number of packets sent by TCP: 46891\nTotal number of packets sent by UDP: 941"
+      }
+    ]
+  },
+  {
+    "id": "cn-3",
+    "subject": "cn",
+    "number": 3,
+    "title": "6-Node Ping & Congestion Drops (P3Ping.tcl)",
+    "language": "tcl",
+    "code": "# Initialization, Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file & NAM trace file\nset tf [open p3ping.tr w]\n$ns trace-all $tf\nset nf [open p3ping.nam w]\n$ns namtrace-all $nf\n\n# The below code is used to create the nodes.\nset n0 [$ns node]\nset n1 [$ns node]\nset n2 [$ns node]\nset n3 [$ns node]\nset n4 [$ns node]\nset n5 [$ns node]\nset n6 [$ns node]\n\n# The below code is used to give color and label the nodes.\n$n0 label \"Ping0\"\n$n2 label \"Router\"\n$n4 label \"Ping4\"\n$n5 label \"Ping5\"\n$n6 label \"Ping6\"\n$ns color 1 \"red\"\n$ns color 2 \"blue\"\n\n# Providing the link\n$ns duplex-link $n0 $n2 100Mb 300ms DropTail\n$ns duplex-link $n2 $n6 1Mb 300ms DropTail\n$ns duplex-link $n5 $n2 100Mb 300ms DropTail\n$ns duplex-link $n2 $n4 1Mb 300ms DropTail\n$ns duplex-link $n3 $n2 1Mb 300ms DropTail\n$ns duplex-link $n1 $n2 1Mb 300ms DropTail\n\n# Set the queue size b/w the nodes\n$ns queue-limit $n0 $n2 5\n$ns queue-limit $n2 $n6 2\n$ns queue-limit $n2 $n4 3\n$ns queue-limit $n5 $n2 5\n\n# Agent & Pings Creation\nset ping0 [new Agent/Ping]\n$ns attach-agent $n0 $ping0\n\nset ping4 [new Agent/Ping]\n$ns attach-agent $n4 $ping4\n\nset ping5 [new Agent/Ping]\n$ns attach-agent $n5 $ping5\n\nset ping6 [new Agent/Ping]\n$ns attach-agent $n6 $ping6\n\n$ping0 set packetSize_ 50000\n$ping0 set interval_ 0.0001\n\n$ping5 set packetSize_ 50000\n$ping5 set interval_ 0.0001\n\n# To set color to packets\n$ping0 set class_ 1\n$ping5 set class_ 2\n\n# The below code is used to connect the agents\n$ns connect $ping0 $ping4\n$ns connect $ping5 $ping6\n\n# Creation of Ping Message & RTT\nAgent/Ping instproc recv {from rtt} {\n    $self instvar node_\n    puts \"The node [$node_ id] received a reply from $from with the round trip time of $rtt\"\n}\n\n# Communication\n$ns at 0.1 \"$ping0 send\"\n$ns at 0.2 \"$ping0 send\"\n$ns at 0.3 \"$ping0 send\"\n$ns at 0.4 \"$ping0 send\"\n$ns at 0.5 \"$ping0 send\"\n$ns at 0.6 \"$ping0 send\"\n$ns at 0.7 \"$ping0 send\"\n$ns at 0.8 \"$ping0 send\"\n$ns at 0.9 \"$ping0 send\"\n\n$ns at 1.1 \"$ping0 send\"\n$ns at 1.2 \"$ping0 send\"\n$ns at 1.3 \"$ping0 send\"\n$ns at 1.4 \"$ping0 send\"\n$ns at 1.5 \"$ping0 send\"\n$ns at 1.6 \"$ping0 send\"\n$ns at 1.7 \"$ping0 send\"\n$ns at 1.8 \"$ping0 send\"\n$ns at 1.9 \"$ping0 send\"\n\n$ns at 0.1 \"$ping5 send\"\n$ns at 0.2 \"$ping5 send\"\n$ns at 0.3 \"$ping5 send\"\n$ns at 0.4 \"$ping5 send\"\n$ns at 0.5 \"$ping5 send\"\n$ns at 0.6 \"$ping5 send\"\n$ns at 0.7 \"$ping5 send\"\n$ns at 0.8 \"$ping5 send\"\n$ns at 0.9 \"$ping5 send\"\n\n$ns at 1.1 \"$ping5 send\"\n$ns at 1.2 \"$ping5 send\"\n$ns at 1.3 \"$ping5 send\"\n$ns at 1.4 \"$ping5 send\"\n$ns at 1.5 \"$ping5 send\"\n$ns at 1.6 \"$ping5 send\"\n$ns at 1.7 \"$ping5 send\"\n$ns at 1.8 \"$ping5 send\"\n$ns at 1.9 \"$ping5 send\"\n\n# Termination defining a 'finish' procedure\nproc finish {} {\n    global ns nf tf\n    exec nam p3ping.nam &\n    $ns flush-trace\n    close $tf\n    close $nf\n    exit 0\n}\n$ns at 5.0 \"finish\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The total no of packets dropped due to congestion 25"
+      },
+      {
+        "type": "image",
+        "src": "cn-3-out-1.png"
+      }
+    ]
+  },
+  {
+    "id": "cn-3-awk",
+    "subject": "cn",
+    "number": 3,
+    "title": "Ping Dropped Packets (P3ping.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    count=0;\n}\n{\n    if($1==\"d\")\n        count++;\n}\nEND {\n    printf(\"The total no of packets dropped due to congestion %d\\n\",count);\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The total no of packets dropped due to congestion 25"
+      }
+    ]
+  },
+  {
+    "id": "cn-4",
+    "subject": "cn",
+    "number": 4,
+    "title": "Ethernet LAN & Collisions (P4.tcl)",
+    "language": "tcl",
+    "code": "# Initialization, Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file & NAM trace file\nset tf [open p4.tr w]\n$ns trace-all $tf\nset nf [open p4.nam w]\n$ns namtrace-all $nf\n\n# The below code is used to create the nodes.\nset n0 [$ns node]\nset n1 [$ns node]\nset n2 [$ns node]\nset n3 [$ns node]\nset n4 [$ns node]\n\n# Create LAN\n# Change the values below for the table\n$ns make-lan -trace on \"$n0 $n1 $n2 $n3 $n4\" 100Mb 10ms LL Queue/DropTail Mac/802_3\n\n# The below code is used to give color the nodes.\n$ns color 1 \"red\"\n$ns color 2 \"blue\"\n$ns color 3 \"green\"\n\n# Agent & Application Definition of TCP Connection\nset tcp0 [new Agent/TCP]\n$ns attach-agent $n0 $tcp0\nset ftp0 [new Application/FTP]\n$ftp0 attach-agent $tcp0\nset sink2 [new Agent/TCPSink]\n$ns attach-agent $n2 $sink2\n# Connecting the agents\n$ns connect $tcp0 $sink2\n\n# Agent & Application Definition of UDP Connection\nset udp2 [new Agent/UDP]\n$ns attach-agent $n2 $udp2\nset cbr2 [new Application/Traffic/CBR]\n$cbr2 attach-agent $udp2\nset null1 [new Agent/Null]\n$ns attach-agent $n1 $null1\n# Connecting the agents\n$ns connect $udp2 $null1\n\n# To set color to packets\n$udp2 set class_ 1\n$tcp0 set class_ 2\n\n# Agent & Application Definition of TCP Connection\nset tcp1 [new Agent/TCP]\n$ns attach-agent $n1 $tcp1\nset ftp1 [new Application/FTP]\n$ftp1 attach-agent $tcp1\nset sink3 [new Agent/TCPSink]\n$ns attach-agent $n3 $sink3\n# Connecting the agents\n$ns connect $tcp1 $sink3\n\n# To set color to packets\n$tcp1 set class_ 3\n\n# The below code is used to set the interval size of packets\n$ftp0 set interval_ 0.001\n$cbr2 set interval_ 0.001\n$ftp1 set interval_ 0.01\n\n# Termination defining a 'finish' procedure\nproc finish {} {\n    global ns nf tf\n    $ns flush-trace\n    exec nam p4.nam &\n    close $tf\n    close $nf\n    exit 0\n}\n\n$ns at 0.1 \"$cbr2 start\"\n$ns at 1.2 \"$ftp1 start\"\n$ns at 1.3 \"$ftp0 start\"\n$ns at 9.5 \"$cbr2 stop\"\n$ns at 9.5 \"$ftp1 stop\"\n$ns at 10.0 \"finish\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The total Packet Collision 1671"
+      },
+      {
+        "type": "image",
+        "src": "cn-4-out-1.png"
+      },
+      {
+        "type": "text",
+        "content": "By changing the Bandwidth at LAN Creation:\nBandwidth | Link Delay | No. of Collisions\n100 Mb    | 10 ms      | 1671\n200 Mb    | 10 ms      | 4\n300 Mb    | 10 ms      | 4\n\nBy changing the Link delay at LAN Creation:\nBandwidth | Link Delay | No. of Collisions\n100 Mb    | 10 ms      | 1671\n100 Mb    | 20 ms      | 947\n100 Mb    | 30 ms      | 639"
+      }
+    ]
+  },
+  {
+    "id": "cn-4-awk",
+    "subject": "cn",
+    "number": 4,
+    "title": "Ethernet LAN Collision Count (P4.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    count=0;\n}\n{\n    if($1==\"c\")\n        count++;\n}\nEND {\n    printf(\"\\n The total Packet Collision %d\\n\",count);\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The total Packet Collision 1671"
+      }
+    ]
+  },
+  {
+    "id": "cn-5",
+    "subject": "cn",
+    "number": 5,
+    "title": "Wireless LAN ESS (P5.tcl)",
+    "language": "tcl",
+    "code": "# Initialization, Create a ns simulator\nset ns [new Simulator]\n\n# Open the NS trace file\nset tf [open p5.tr w]\n$ns trace-all $tf\n\n# Setup topography object\nset topo [new Topography]\n$topo load_flatgrid 700 700\n\n# Open the NAM trace file\nset nf [open p5.nam w]\n$ns namtrace-all-wireless $nf 700 700\n\n# Mobile node parameter setup\n$ns node-config -adhocRouting DSDV \\\n    -llType LL \\\n    -ifqType Queue/DropTail \\\n    -macType Mac/802_11 \\\n    -ifqLen 50 \\\n    -phyType Phy/WirelessPhy \\\n    -channelType Channel/WirelessChannel \\\n    -propType Propagation/TwoRayGround \\\n    -antType Antenna/OmniAntenna \\\n    -topoInstance $topo \\\n    -agentTrace ON \\\n    -routerTrace ON\n\n# Create God object to manage movement patterns of mobile nodes\ncreate-god 4\n\n# The below code is used to create the nodes.\nset n0 [$ns node]\nset n1 [$ns node]\nset n2 [$ns node]\nset n3 [$ns node]\n\n# The below code is used to label the nodes.\n$n0 label \"tcp0\"\n$n1 label \"sink1\"\n$n2 label \"tcp1\"\n$n3 label \"sink2\"\n\n# Set initial node positions\n$n0 set X_ 50\n$n0 set Y_ 50\n$n0 set Z_ 0\n$n1 set X_ 200\n$n1 set Y_ 200\n$n1 set Z_ 0\n$n2 set X_ 400\n$n2 set Y_ 400\n$n2 set Z_ 0\n$n3 set X_ 600\n$n3 set Y_ 600\n$n3 set Z_ 0\n\n# Set node destinations\n$ns at 0.1 \"$n0 setdest 50 50 15\"\n$ns at 0.1 \"$n1 setdest 200 200 25\"\n$ns at 0.1 \"$n2 setdest 400 400 25\"\n$ns at 0.1 \"$n3 setdest 600 600 25\"\n\n# TCP connections\nset tcp0 [new Agent/TCP]\n$ns attach-agent $n0 $tcp0\nset ftp0 [new Application/FTP]\n$ftp0 attach-agent $tcp0\nset sink1 [new Agent/TCPSink]\n$ns attach-agent $n1 $sink1\n# Connecting the agents\n$ns connect $tcp0 $sink1\n\nset tcp1 [new Agent/TCP]\n$ns attach-agent $n2 $tcp1\nset ftp1 [new Application/FTP]\n$ftp1 attach-agent $tcp1\nset sink2 [new Agent/TCPSink]\n$ns attach-agent $n3 $sink2\n# Connecting the agents\n$ns connect $tcp1 $sink2\n\n# Start FTP traffic\n$ns at 5 \"$ftp0 start\"\n$ns at 10 \"$ftp1 start\"\n\n# Node movement\n$ns at 100 \"$n2 setdest 500 500 25\"\n\n# Finish procedure to close files and open NAM\nproc finish {} {\n    global nf ns tf\n    $ns flush-trace\n    close $tf\n    close $nf\n    exec nam p5.nam &\n    exit 0\n}\n\n$ns at 250 \"finish\"\n$ns run\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The Throughput from n0 to n1: 3452.697785 Mbps\nThe Throughput from n2 to n3: 4397.096913 Mbps"
+      },
+      {
+        "type": "image",
+        "src": "cn-5-out-1.png"
+      }
+    ]
+  },
+  {
+    "id": "cn-5-awk",
+    "subject": "cn",
+    "number": 5,
+    "title": "Wireless LAN Throughput (P5.awk)",
+    "language": "awk",
+    "code": "BEGIN {\n    count1=0\n    count2=0\n    pack1=0\n    pack2=0\n    time1=0\n    time2=0\n}\n{\n    if($1==\"r\" && $3==\"_1_\" && $4==\"AGT\")\n    {\n        count1++\n        pack1=pack1+$8\n        time1=$2\n    }\n    if($1==\"r\" && $3==\"_3_\" && $4==\"AGT\")\n    {\n        count2++\n        pack2=pack2+$8\n        time2=$2\n    }\n}\nEND {\n    printf(\" The Throughput from n0 to n1: %fMbps\\n\",((count1*pack1*8)/(time1*1000000)))\n    printf(\" The Throughput from n2 to n3: %fMbps\\n\",((count2*pack2*8)/(time2*1000000)))\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The Throughput from n0 to n1: 3452.697785 Mbps\nThe Throughput from n2 to n3: 4397.096913 Mbps"
+      }
+    ]
+  },
+  {
+    "id": "cn-6",
+    "subject": "cn",
+    "number": 6,
+    "title": "CRC-CCITT 16-bit Error Detection (P6.c)",
+    "language": "c",
+    "code": "#include<stdio.h>\n#include<string.h>\n#define N strlen(g)\n\nchar t[128],cs[128],g[]=\"10001000000100001\";\nint a,e,c;\nvoid xor()\n{\n    for(c=1;c<N;c++)\n        cs[c]=((cs[c]==g[c])?'0':'1');\n}\nvoid crc()\n{\n    for(e=0;e<N;e++)\n        cs[e]=t[e];\n    do\n    {\n        if(cs[0]=='1')\n            xor();\n        for(c=0;c<N-1;c++)\n            cs[c]=cs[c+1];\n        cs[c]=t[e++];\n    }while(e<=a+N-1);\n}\nint main()\n{\n    printf(\"\\nEnter poly : \");\n    scanf(\"%s\",t);\n    printf(\"\\nGenerating Polynomial is : %s\",g);\n    a=strlen(t);\n    for(e=a;e<a+N-1;e++) t[e]='0';\n    printf(\"\\nModified t[u] is : %s\",t);\n    crc();\n    printf(\"\\nChecksum is : %s\",cs);\n    for (e=a;e<a+N-1;e++) t[e]=cs[e-a];\n    printf(\"\\nFinalCodeword is : %s\",t);\n    printf(\"\\nTest Error detection 0(yes) 1(no) ? : \");\n    scanf(\"%d\",&e);\n    if (e==0)\n    {\n        printf(\"Enter position where error is to inserted : \");\n        scanf(\"%d\",&e);\n        t[e]=(t[e]=='0')?'1':'0';\n        printf(\"Errorneous data: %s\\n\",t);\n    }\n    crc();\n    for(e=0;(e<N-1)&&(cs[e]!='1');e++);\n    if(e<N-1)\n        printf(\"Error detected.\");\n    else\n        printf(\"No Error Detected.\");\n    return 0;\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Enter poly: 1011101\nGenerating Polynomial is: 10001000000100001\nModified t[u] is: 10111010000000000000000\nChecksum is: 1000101101011000\nFinalCodeword is: 10111011000101101011000\nTest Error detection 0(yes) 1(no) ? : 0\nEnter position where error is to inserted: 3\nErrorneous data: 10101011000101101011000\nError detected.\n\nEnter poly: 1011101\nGenerating Polynomial is: 10001000000100001\nModified t[u] is: 10111010000000000000000\nChecksum is: 1000101101011000\nFinalCodeword is: 10111011000101101011000\nTest Error detection 0(yes) 1(no) ? : 1\nNo Error Detected."
+      }
+    ]
+  },
+  {
+    "id": "cn-7",
+    "subject": "cn",
+    "number": 7,
+    "title": "Distance Vector Routing (P7.c)",
+    "language": "c",
+    "code": "#include <stdio.h>\n#include <stdlib.h>\nvoid rout_table();\nint d[10][10], via[10][10];\nint i, j, k, l, m, n, g[10][10], temp[10][10], ch, cost;\nint main()\n{\n    system(\"clear\");\n    printf(\"Enter the value of number of nodes: \");\n    scanf(\"%d\", &n);\n    rout_table();\n    for (i = 0; i < n; i++)\n        for (j = 0; j < n; j++)\n            temp[i][j] = g[i][j];\n    for (i = 0; i < n; i++)\n        for (j = 0; j < n; j++)\n            via[i][j] = i;\n    while (1)\n    {\n        for (i = 0; i < n; i++)\n        {\n            for (j = 0; j < n; j++)\n            {\n                if (d[i][j])\n                    for (k = 0; k < n; k++)\n                    {\n                        if (g[i][j] + g[j][k] < g[i][k])\n                        {\n                            g[i][k] = g[i][j] + g[j][k];\n                            via[i][k] = j;\n                        }\n                    }\n            }\n        }\n        for (i = 0; i < n; i++)\n        {\n            printf(\"Table for router %c:\\n\", i + 97);\n            for (j = 0; j < n; j++)\n                printf(\"%c :: %d via %c\\n\",j + 97, g[i][j], via[i][j] + 97);\n        }\n        break;\n    }\n}\nvoid rout_table()\n{\n    printf(\"\\nEnter the routing table:\\n\\t\");\n    for (i = 1; i <= n; i++)\n        printf(\"%c\\t\", i + 96);\n    printf(\"\\n\");\n    for (i = 0; i < n; i++)\n    {\n        printf(\"%c \", i + 97);\n        for (j = 0; j < n; j++)\n        {\n            scanf(\"%d\", &g[i][j]);\n            if (g[i][j] != 999)\n                d[i][j] = 1;\n        }\n    }\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Enter the value of number of nodes: 4\nEnter the routing table:\n  a   b   c   d\na 0   6   7   999\nb 6   0   999 3\nc 7   999 0   5\nd 999 3   5   0\nTable for router a:\na :: 0 via a\nb :: 6 via a\nc :: 7 via a\nd :: 9 via b\nTable for router b:\na :: 6 via b\nb :: 0 via b\nc :: 8 via d\nd :: 3 via b\nTable for router c:\na :: 7 via c\nb :: 8 via d\nc :: 0 via c\nd :: 5 via c\nTable for router d:\na :: 9 via b\nb :: 3 via d\nc :: 5 via d\nd :: 0 via d"
+      }
+    ]
+  },
+  {
+    "id": "cn-8",
+    "subject": "cn",
+    "number": 8,
+    "title": "Link State Routing / Dijkstra (P8.c)",
+    "language": "c",
+    "code": "#include<stdio.h>\nvoid dij(int n,int cost[10][10],int source,int dest,int d[],int p[])\n{\n    int i,j,u,v,min,s[10];\n    for(i=0;i<n;i++)\n    {\n        d[i]=cost[source][i];\n        s[i]=0;\n        p[i]=source;\n    }\n    s[source]=1;\n    for(i=1;i<n;i++)\n    {\n        min=999;\n        u=-1;\n        for(j=0;j<n;j++)\n        {\n            if(s[j]==0)\n            {\n                if(d[j]<min)\n                {\n                    min=d[j];\n                    u=j;\n                }\n            }\n        }\n        if(u==-1)\n            return;\n        s[u]=1;\n        if(u==dest)\n            return;\n        for(v=0;v<n;v++)\n        {\n            if(s[v]==0)\n            {\n                if(d[u]+cost[u][v]<d[v])\n                {\n                    d[v]=d[u]+cost[u][v];\n                    p[v]=u;\n                }\n            }\n        }\n    }\n}\nvoid print_path(int source,int destination,int d[],int p[])\n{\n    int i;\n    i=destination;\n    while(i!=source)\n    {\n        printf(\"%d<-\",i);\n        i=p[i];\n    }\n    printf(\"%d=%d\\n\",i,d[destination]);\n}\nint main()\n{\n    int cost[10][10],n,d[10],p[10],i,j;\n    printf(\"Enter the number of nodes in the network\\n\");\n    scanf(\"%d\",&n);\n    printf(\"Enter the cost n between every nodes\\n\");\n    for(i=0;i<n;i++)\n        for(j=0;j<n;j++)\n            scanf(\"%d\",&cost[i][j]);\n    printf(\"enter the source node\\n\");\n    scanf(\"%d\",&i);\n    for(j=0;j<n;j++)\n    {\n        dij(n,cost,i,j,d,p);\n        if(d[j]==999)\n            printf(\"%d is not reachable from %d\\n\",j,i);\n        else if(i!=j)\n            print_path(i,j,d,p);\n    }\n    return 0;\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Enter the number of nodes in the network\n4\nEnter the cost n between every nodes\n0 6 7 999\n6 0 999 3\n7 999 0 5\n999 3 5 0\nenter the source node\n1\n0<-1=6\n2<-3<-1=8\n3<-1=3"
+      }
+    ]
+  },
+  {
+    "id": "cn-9",
+    "subject": "cn",
+    "number": 9,
+    "title": "Leaky Bucket Congestion Control (P9.c)",
+    "language": "c",
+    "code": "#include<stdio.h>\n#include<strings.h>\nint min(int x,int y)\n{\n    if(x<y)\n        return x;\n    else\n        return y;\n}\nint main()\n{\n    int drop=0,mini,nsec,cap,count=0,i,inp[25],process;\n    system(\"clear\");\n    printf(\"Enter The Bucket Size\\n\");\n    scanf(\"%d\",&cap);\n    printf(\"Enter The Operation Rate\\n\");\n    scanf(\"%d\",&process);\n    printf(\"Enter The No. Of Seconds You Want To Stimulate\\n\");\n    scanf(\"%d\",&nsec);\n    for(i=0;i<nsec;i++)\n    {\n        printf(\"Enter The Size Of The Packet Entering At %d sec\\n\",i+1);\n        scanf(\"%d\",&inp[i]);\n    }\n    printf(\"\\nSecond|Packet Recieved|Packet Sent|Packet Left|Packet Dropped|\\n\");\n    printf(\"-------------------------------------------------------------------------------\\n\");\n    for(i=0;i<nsec;i++)\n    {\n        count+=inp[i];\n        if(count>cap)\n        {\n            drop=count-cap;\n            count=cap;\n        }\n        printf(\"%d\",i+1);\n        printf(\"\\t%d\",inp[i]);\n        mini=min(count,process);\n        printf(\"\\t\\t%d\",mini);\n        count=count-mini;\n        printf(\"\\t\\t%d\",count);\n        printf(\"\\t\\t%d\\n\",drop);\n        drop=0;\n    }\n    for(;count!=0;i++)\n    {\n        if(count>cap)\n        {\n            drop=count-cap;\n            count=cap;\n        }\n        printf(\"%d\",i+1);\n        printf(\"\\t0\");\n        mini=min(count,process);\n        printf(\"\\t\\t%d\",mini);\n        count=count-mini;\n        printf(\"\\t\\t%d\",count);\n        printf(\"\\t\\t%d\\n\",drop);\n    }\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Enter The Bucket Size\n5\nEnter The Operation Rate\n2\nEnter The No. Of Seconds You Want To Stimulate\n3\nEnter The Size Of The Packet Entering At 1 sec\n5\nEnter The Size Of The Packet Entering At 2 sec\n4\nEnter The Size Of The Packet Entering At 3 sec\n3\nSecond|Packet Recieved|Packet Sent|Packet Left|Packet Dropped|\n-------------------------------------------------------------------------------\n1\t5\t\t2\t\t3\t\t0\n2\t4\t\t2\t\t3\t\t2\n3\t3\t\t2\t\t3\t\t1\n4\t0\t\t2\t\t1\t\t0\n5\t0\t\t1\t\t0\t\t0"
+      }
+    ]
+  },
+  {
+    "id": "cn-10-server",
+    "subject": "cn",
+    "number": 10,
+    "title": "TCP File Transfer Server (server.c)",
+    "language": "c",
+    "code": "#include<stdio.h>\n#include<stdlib.h>\n#include<unistd.h>\n#include<errno.h>\n#include<string.h>\n#include<sys/types.h>\n#include<sys/stat.h>\n#include<fcntl.h>\n#include<netinet/in.h>\n#include<sys/socket.h>\n#include<arpa/inet.h>\n#include<sys/wait.h>\n#include<signal.h>\n#define MYPORT 6490\n#define BACKLOG 10\n\nint main(void)\n{\n    int sockfd, fp, new_fd;\n    struct sockaddr_in my_addr, their_addr;\n    int sin_size;\n    int yes = 1;\n    char buf1[40], buf2[20000];\n    // Create socket\n    if ((sockfd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {\n        perror(\"socket\");\n        exit(1);\n    }\n\n    // Set socket options\n    if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) == -1) {\n        perror(\"setsockopt\");\n        exit(1);\n    }\n\n    // Set up the address structure\n    my_addr.sin_family = AF_INET;\n    my_addr.sin_port = htons(MYPORT);\n    my_addr.sin_addr.s_addr = INADDR_ANY;\n    memset(&(my_addr.sin_zero), '\\0', 8);\n\n    // Bind the socket to the address\n    if (bind(sockfd, (struct sockaddr *)&my_addr, sizeof(struct sockaddr)) == -1)\n    {\n        perror(\"bind\");\n        exit(1);\n    }\n\n    // Listen for connections\n    if (listen(sockfd, BACKLOG) == -1) {\n        perror(\"listen\");\n        exit(1);\n    }\n\n    printf(\"\\nSERVER is online!\\nSERVER: Waiting for the client...\\n\");\n    sin_size = sizeof(struct sockaddr_in);\n\n    // Accept a connection\n    if ((new_fd = accept(sockfd, (struct sockaddr *)&their_addr, &sin_size)) == -1) {\n        perror(\"accept\");\n        exit(1);\n    }\n\n    printf(\"\\nSERVER: Got connection from %s\\n\", inet_ntoa(their_addr.sin_addr));\n\n    // Receive the file name from the client\n    if (recv(new_fd, buf1, sizeof(buf1) - 1, 0) <= 0) {\n        perror(\"recv\");\n        close(new_fd);\n        close(sockfd);\n        exit(1);\n    }\n    buf1[sizeof(buf1) - 1] = '\\0'; // Ensure null-termination\n    printf(\"SERVER: File requested: '%s'\\n\", buf1);\n\n    // Open the file\n    if ((fp = open(buf1, O_RDONLY)) < 0) {\n        printf(\"File not found\\n\");\n        strcpy(buf2, \"File not found\");\n    } else {\n        printf(\"SERVER: '%s' found and ready to transfer.\\n\", buf1);\n        read(fp, buf2, sizeof(buf2));\n        close(fp);\n    }\n\n    // Send file contents to the client\n    send(new_fd, buf2, sizeof(buf2), 0);\n    close(new_fd);\n    close(sockfd);\n    printf(\"Transfer successful\\n\");\n    return 0;\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "SERVER is online!\nSERVER: Waiting for the client........\nSERVER: Got connection from\nFile requested\nSERVER: file found and ready to transfer\nTransfer Success"
+      }
+    ]
+  },
+  {
+    "id": "cn-10-client",
+    "subject": "cn",
+    "number": 10,
+    "title": "TCP File Transfer Client (client.c)",
+    "language": "c",
+    "code": "#include<stdio.h>\n#include<stdlib.h>\n#include<unistd.h>\n#include<errno.h>\n#include<string.h>\n#include<netdb.h>\n#include<sys/types.h>\n#include<netinet/in.h>\n#include<sys/socket.h>\n#include<fcntl.h>\n\n#define PORT 6490\n\nint main()\n{\n    int sockfd;\n    char buf1[40], buf2[20000];\n    struct sockaddr_in their_addr;\n\n    // Create socket\n    if ((sockfd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {\n        perror(\"socket\");\n        exit(1);\n    }\n\n    // Set up the address structure\n    their_addr.sin_family = AF_INET;\n    their_addr.sin_port = htons(PORT);\n    their_addr.sin_addr.s_addr = inet_addr(\"127.0.0.1\");\n    memset(&(their_addr.sin_zero), '\\0', 8);\n\n    // Connect to the server\n    if (connect(sockfd, (struct sockaddr *)&their_addr, sizeof(struct sockaddr)) == -1) {\n        perror(\"connect\");\n        exit(1);\n    }\n\n    printf(\"CLIENT is online!\\n\");\n    printf(\"CLIENT: Enter the filename to be displayed: \");\n\n    // Get file name from user input\n    if (fgets(buf1, sizeof(buf1), stdin) == NULL) {\n        perror(\"fgets\");\n        close(sockfd);\n        exit(1);\n    }\n    buf1[strcspn(buf1, \"\\n\")] = '\\0'; // Remove newline character\n    printf(\"CLIENT: Sending file name '%s'\\n\", buf1);\n\n    // Send the file name to the server\n    if (send(sockfd, buf1, strlen(buf1) + 1, 0) == -1) {\n        perror(\"send\");\n        close(sockfd);\n        exit(1);\n    }\n\n    // Receive file content from the server\n    if (recv(sockfd, buf2, sizeof(buf2), 0) == -1) {\n        perror(\"recv\");\n        close(sockfd);\n        exit(1);\n    }\n\n    // Display the content of the file or error message\n    printf(\"Displaying the contents of '%s':\\n\", buf1);\n    printf(\"\\n%s\\n\", buf2);\n\n    // Close the socket\n    close(sockfd);\n    return 0;\n}\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "CLIENT is online!\nCLIENT: Enter the filename to be displayed:\nfile\nDisplaying the contents of file\n\nThe contents of file are:-\nThis a demo of client server using Sockets\nJust for trial.\nNow End of file"
+      }
+    ]
+  },
+  {
+    "id": "aiml-1",
+    "subject": "aiml",
+    "number": 1,
+    "title": "Simple Linear Regression",
+    "language": "python",
+    "code": "import matplotlib.pyplot as plt\nimport numpy as np\nfrom math import sqrt\n\n# Calculate root mean squared error\ndef rmse_metric(actual, predicted):\n    sum_error = 0.0\n    for i in range(len(actual)):\n        prediction_error = predicted[i] - actual[i]\n        sum_error += (prediction_error**2)\n    mean_error = sum_error / float(len(actual))\n    return sqrt(mean_error)\n\n# Evaluate regression algorithm on training dataset'\ndef evaluate_algorithm(dataset, algorithm):\n    test_set=[]\n    for row in dataset:\n        row_copy = list(row)\n        row_copy[-1] = None\n        test_set.append(row_copy)\n    predicted = algorithm(dataset, test_set)\n    print(predicted)\n    actual = [row[-1] for row in dataset]\n    rmse = rmse_metric(actual, predicted)\n    return rmse\n\n# Calculate the mean value of a list of numbers\ndef mean(values):\n    return sum(values) / float(len(values))\n\n# Calculate covariance between x and y\ndef covariance(x, mean_x, y, mean_y):\n    covar = 0.0\n    for i in range(len(x)):\n        covar += (x[i] - mean_x) * (y[i] - mean_y)\n    return covar/float(len(x))\n\n# Calculate the variance of a list of numbers\ndef variance(values, mean):\n    return (sum([(x-mean)**2 for x in values]))/float(len(values))\n\n# Calculate coefficients\ndef coefficients(dataset):\n    x = [row[0] for row in dataset]\n    y = [row[1] for row in dataset]\n    x_mean, y_mean = mean (x), mean(y)\n    b1 = covariance(x, x_mean, y, y_mean) / variance(x, x_mean)\n    b0 = y_mean - b1 * x_mean\n    return [b0, b1]\n\n# Simple linear regression algorithm\ndef simple_linear_regression(train, test):\n    predictions = []\n    b0, b1 = coefficients(train)\n    for row in test:\n        yhat = b0 + b1 * row[0]\n        predictions.append(yhat)\n    return predictions\n\n# Test simple linear regression\ndataset = [[1, 1], [2, 3], [4, 3], [3, 2], [5, 5]]\nx = [row[0] for row in dataset]\ny = [row[1] for row in dataset]\nmean_x, mean_y = mean(x), mean (y)\nvar_x, var_y = variance(x, mean_x), variance(y, mean_y)\nprint('x stats: Mean = %.3f Variance = %.3f' % (mean_x, var_x))\nprint('y stats: Mean = %.3f Variance = %.3f' % (mean_y, var_y))\ncovar = covariance(x, mean_x, y, mean_y)\nprint('Covariance : %.3f' % (covar))\nrmse = evaluate_algorithm(dataset, simple_linear_regression)\nprint('RMSE: %.3f' % (rmse))\n\n# calculate coefficients\nb0, b1 = coefficients(dataset)\nprint('Coefficients: B0 = %.3f, B1 = %.3f' % (b0, b1))\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "x stats: Mean = 3.000 Variance = 2.000\ny stats: Mean = 2.800 Variance = 1.760\nCovariance : 1.600\n[1.1999999999999995, 1.9999999999999996, 3.5999999999999996, 2.8, 4.3999999999999995]\nRMSE: 0.693\nCoefficients: B0 = 0.400, B1 = 0.800"
+      }
+    ]
+  },
+  {
+    "id": "aiml-2",
+    "subject": "aiml",
+    "number": 2,
+    "title": "FIND-S Algorithm",
+    "language": "python",
+    "code": "import pandas as pd\nimport numpy as np\n\n#to read the data in the csv file\ndata = pd.read_csv(\"C:/Users/ISE14/Documents/CSV_AIML/P2Data.csv\")\nprint(data)\n\n#making an array of all the attributes\nd = np.array(data)[:,:-1]\nprint(\"The attributes are: \\n\",d)\n\n#segragating the target that has positive and negative examples\ntarget = np.array(data)[:,-1]\nprint(\"The target is: \",target)\n\n#training function to implement find-s algorithm\ndef train(c,t):\n    for i, val in enumerate(t):\n        if val == \"Yes\":\n            specific_hypothesis = c[i].copy()\n            break\n    for i, val in enumerate(c):\n        if t[i] == \"Yes\":\n            for x in range(len(specific_hypothesis)):\n                if val[x] != specific_hypothesis[x]:\n                    specific_hypothesis[x] = \"?\"\n                else:\n                    pass\n    return specific_hypothesis\n\n#obtaining the final hypothesis\nprint(\"The final hypothesis is:\",train(d,target))\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "     Time Weather Temperature Company Humidity   Wind Goes\n0 Morning   Sunny        Warm     Yes     Mild Strong  Yes\n1 Evening   Rainy        Cold      No     Mild Normal   No\n2 Morning   Sunny    Moderate     Yes   Normal Normal  Yes\n3 Evening   Sunny        Cold     Yes     High Strong  Yes\nThe attributes are:\n [['Morning' 'Sunny' 'Warm' 'Yes' 'Mild' 'Strong']\n ['Evening' 'Rainy' 'Cold' 'No' 'Mild' 'Normal']\n ['Morning' 'Sunny' 'Moderate' 'Yes' 'Normal' 'Normal']\n ['Evening' 'Sunny' 'Cold' 'Yes' 'High' 'Strong']]\nThe target is: ['Yes' 'No' 'Yes' 'Yes']\nThe final hypothesis is: ['?' 'Sunny' '?' 'Yes' '?' '?']"
+      }
+    ]
+  },
+  {
+    "id": "aiml-3",
+    "subject": "aiml",
+    "number": 3,
+    "title": "Candidate-Elimination Algorithm",
+    "language": "python",
+    "code": "#Importing Important Libraries\nimport numpy as np\nimport pandas as pd\n\ndata=pd.read_csv('C:/Users/ISE-LAB7/Documents/P3Data.csv')\nprint(data)\nconcepts=np.array(data.iloc[:,0:-1])\nprint(concepts)\ntarget= np.array(data.iloc[:,-1])\nprint(target)\n\n#Candidate Elimination algorithm\ndef learn(concepts, target):\n    specific_h = concepts[0].copy()\n    print(\"\\nInitialization of specific_h and genearal_h\")\n    print(\"\\nSpecific hypothesis: \", specific_h)\n    general_h = [[\"?\" for i in range(len(specific_h))] for i in range(len(specific_h))]\n    print(\"\\nGeneric hypothesis: \",general_h)\n    for i, h in enumerate(concepts):\n        print(\"\\nInstance\", i+1, \"is \", h)\n        if target[i] == \"Yes\":\n            print(\"Instance is Positive \")\n            for x in range(len(specific_h)):\n                if h[x]!= specific_h[x] :\n                    specific_h[x] ='?'\n                    general_h[x][x] ='?'\n        if target[i] == \"No\":\n            print(\"Instance is Negative \")\n            for x in range(len(specific_h)):\n                if h[x] != specific_h[x]:\n                    general_h[x][x] = specific_h[x]\n                else:\n                    general_h[x][x] ='?'\n        print(\"Specific hypothesis after \", i+1, \"Instance is \", specific_h)\n        print(\"Generic hypothesis after \", i+1, \"Instance is \", general_h)\n        print(\"\\n\")\n    indices = [i for i, val in enumerate(general_h) if val == ['?', '?', '?', '?', '?', '?']]\n    for i in indices:\n        general_h.remove([\"?\", \"?\", \"?\", \"?\", \"?\", \"?\"])\n    return specific_h, general_h\n\ns_final, g_final = learn (concepts, target)\nprint(\"Final Specific_h: \", s_final, sep=\"\\n\")\nprint(\"Final General_h: \", g_final, sep=\"\\n\")\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "     Sky AirTemp Humidity   Wind Water Forecast EnjoySport\n0  Sunny    Warm   Normal Strong  Warm     Same        Yes\n1  Sunny    Warm     High Strong  Warm     Same        Yes\n2  Rainy    Cold     High Strong  Warm   Change         No\n3  Sunny    Warm     High Strong  Cold   Change        Yes\n[['Sunny' 'Warm' 'Normal' 'Strong' 'Warm' 'Same']\n ['Sunny' 'Warm' 'High' 'Strong' 'Warm' 'Same']\n ['Rainy' 'Cold' 'High' 'Strong' 'Warm' 'Change']\n ['Sunny' 'Warm' 'High' 'Strong' 'Cold' 'Change']]\n['Yes' 'Yes' 'No' 'Yes']\n\nInitialization of specific_h and genearal_h\n\nSpecific hypothesis: ['Sunny' 'Warm' 'Normal' 'Strong' 'Warm' 'Same']\nGeneric hypothesis: [['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?']]\n\nInstance 1 is ['Sunny' 'Warm' 'Normal' 'Strong' 'Warm' 'Same']\nInstance is Positive\nSpecific hypothesis after 1 Instance is ['Sunny' 'Warm' 'Normal' 'Strong' 'Warm' 'Same']\nGeneric hypothesis after 1 Instance is [['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?']]\n\nInstance 2 is ['Sunny' 'Warm' 'High' 'Strong' 'Warm' 'Same']\nInstance is Positive\nSpecific hypothesis after 2 Instance is ['Sunny' 'Warm' '?' 'Strong' 'Warm' 'Same']\nGeneric hypothesis after 2 Instance is [['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?']]\n\nInstance 3 is ['Rainy' 'Cold' 'High' 'Strong' 'Warm' 'Change']\nInstance is Negative\nSpecific hypothesis after 3 Instance is ['Sunny' 'Warm' '?' 'Strong' 'Warm' 'Same']\nGeneric hypothesis after 3 Instance is [['Sunny', '?', '?', '?', '?', '?'], ['?', 'Warm', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', 'Same']]\n\nInstance 4 is ['Sunny' 'Warm' 'High' 'Strong' 'Cold' 'Change']\nInstance is Positive\nSpecific hypothesis after 4 Instance is ['Sunny' 'Warm' '?' 'Strong' '?' '?']\nGeneric hypothesis after 4 Instance is [['Sunny', '?', '?', '?', '?', '?'], ['?', 'Warm', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?'], ['?', '?', '?', '?', '?', '?']]\n\nFinal Specific_h:\n['Sunny' 'Warm' '?' 'Strong' '?' '?']\nFinal General_h:\n[['Sunny', '?', '?', '?', '?', '?'], ['?', 'Warm', '?', '?', '?', '?']]"
+      }
+    ]
+  },
+  {
+    "id": "aiml-4",
+    "subject": "aiml",
+    "number": 4,
+    "title": "ID3 Decision Tree",
+    "language": "python",
+    "code": "# Importing important libraries\nimport pandas as pd\nfrom pandas import DataFrame\n# Reading Dataset\ndf_tennis = pd.read_csv('C:/Users/Lochan/OneDrive/Documents/P4Data.csv')\nprint(df_tennis)\n\n# Function to calculate final Entropy\ndef entropy(probs):\n    import math\n    return sum([-prob*math.log(prob,2) for prob in probs])\n\n# Function to calculate Probabilities of positive and negative examples\ndef entropy_of_list(a_list):\n    from collections import Counter\n    cnt = Counter(x for x in a_list)\n    #Count the positive and negative ex\n    num_instances = len(a_list)\n    #Calculate the probabilities that we required for our entropy formula\n    probs = [x / num_instances for x in cnt.values()]\n    #Calling entropy function for final entropy\n    return entropy(probs)\n\ntotal_entropy = entropy_of_list(df_tennis['PT'])\nprint(\"\\nTotal Entropy of PlayTennis Data Set:\",total_entropy)\n\n# Defining Information Gain Function\ndef information_gain(df, split_attribute_name, target_attribute_name, trace=0):\n    print(\"\\nInformation Gain Calculation of \",split_attribute_name)\n    print(\"target_attribute_name:\",target_attribute_name)\n\n    # Grouping features of Current Attribute\n    df_split = df.groupby(split_attribute_name)\n    for name,group in df_split:\n        print(\"Name: \",name)\n        print(\"Group: \",group)\n    nobs = len(df.index) * 1.0\n    print(\"NOBS\",nobs)\n\n    # Calculating Entropy of the Attribute and probability part of formula\n    df_agg_ent = df_split.agg(\n        Entropy=(target_attribute_name, entropy_of_list),\n        Prob1=(target_attribute_name, lambda x: len(x) / nobs)\n    )\n    print(\"df_agg_ent\",df_agg_ent)\n\n    # Calculate Information Gain\n    avg_info = sum(df_agg_ent['Entropy'] * df_agg_ent['Prob1'])\n    old_entropy = entropy_of_list(df[target_attribute_name])\n    return old_entropy - avg_info\n\nprint('Info-gain for Outlook is : '+str(information_gain(df_tennis, 'Outlook', 'PT')),\"\\n\")\n\n#Defining ID3 Algorithm Function\ndef id3(df, target_attribute_name, attribute_names, default_class=None):\n    # Counting Total number of yes and no classes (Positive and negative Ex)\n    from collections import Counter\n    cnt = Counter(x for x in df[target_attribute_name])\n    if len(cnt) == 1:\n        return next(iter(cnt))\n    # Return None for Empty Data Set\n    elif df.empty or (not attribute_names):\n        return default_class\n    else:\n        default_class = max(cnt.keys())\n        print(\"attribute_names:\",attribute_names)\n        gainz = [information_gain(df, attr, target_attribute_name) for attr in attribute_names]\n        # Separating the maximum information gain attribute after calculating the information gain\n        index_of_max = gainz.index(max(gainz)) #Index of Best Attribute\n        best_attr = attribute_names[index_of_max] #choosing best attribute\n        # The tree is initially an empty dictionary\n        tree = {best_attr:{}} # Initiate the tree with best attribute as a node\n        remaining_attribute_names = [i for i in attribute_names if i != best_attr]\n        for attr_val, data_subset in df.groupby(best_attr):\n            subtree = id3(data_subset, target_attribute_name, remaining_attribute_names, default_class)\n            tree[best_attr][attr_val] = subtree\n        return tree\n\n# Get Predictor Names (all but 'class')\nattribute_names = list(df_tennis.columns)\nprint(\"List of Attributes:\", attribute_names)\nattribute_names.remove('PT')\n# Remove the class attribute\nprint(\"Predicting Attributes:\", attribute_names)\n# Run Algorithm (Calling ID3 function)\nfrom pprint import pprint\ntree = id3(df_tennis,'PT',attribute_names)\nprint(\"\\n\\nThe Resultant Decision Tree is :\\n\")\npprint(tree)\nattribute = next(iter(tree))\nprint(\"Best Attribute :\\n\",attribute)\nprint(\"Tree Keys:\\n\",tree[attribute].keys())\n\n# Defining a function to calculate accuracy\ndef classify(instance, tree, default=None):\n    attribute = next(iter(tree))\n    print(\"Key:\",tree.keys())\n    print(\"Attribute:\",attribute)\n    print(\"Instance of Attribute :\",instance[attribute],attribute)\n    if instance[attribute] in tree[attribute].keys():\n        result = tree[attribute][instance[attribute]]\n        print(\"Instance Attribute:\",instance[attribute],\"TreeKeys:\",tree[attribute].keys())\n        if isinstance(result, dict):\n            return classify(instance, result)\n        else:\n            return result\n    else:\n        return default\n\ndf_tennis['predicted'] = df_tennis.apply(classify, axis=1, args=(tree,'No') )\nprint(df_tennis['predicted'])\nprint(\"\\n Accuracy is:\\n\" + str( sum(df_tennis['PT']==df_tennis['predicted'] ) / (1.0*len(df_tennis.index)) ))\ndf_tennis[['PT', 'predicted']]\n\ntraining_data = df_tennis.iloc[1:-4]\ntest_data = df_tennis.iloc[-4:]\ntrain_tree = id3(training_data, 'PT', attribute_names)\ntest_data['predicted2'] = test_data.apply(classify, axis=1, args=(train_tree,'Yes') )\nprint ('\\n\\n Accuracy is : ' + str( sum(test_data['PT']==test_data['predicted2'] ) / (1.0*len(test_data.index)) ))\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Total Entropy of PlayTennis Data Set: 0.9402859586706309\n\nInfo-gain for Outlook is : 0.2467498197744391\n\nList of Attributes: ['Outlook', 'Temperature', 'Humidity', 'Windy', 'PT']\nPredicting Attributes: ['Outlook', 'Temperature', 'Humidity', 'Windy']\n\nThe Resultant Decision Tree is :\n\n{'Outlook': {'Overcast': 'Yes',\n             'Rainy': {'Windy': {'Strong': 'No', 'Weak': 'Yes'}},\n             'Sunny': {'Humidity': {'High': 'No', 'Normal': 'Yes'}}}}\nBest Attribute :\nOutlook\nTree Keys:\ndict_keys(['Overcast', 'Rainy', 'Sunny'])\n\nAccuracy is : 0.75"
+      }
+    ]
+  },
+  {
+    "id": "aiml-5",
+    "subject": "aiml",
+    "number": 5,
+    "title": "K-Nearest Neighbor (Iris)",
+    "language": "python",
+    "code": "import numpy as np\nimport pandas as pd\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn import metrics\n\nnames = ['sepal-length', 'sepal-width', 'petal-length', 'petal-width', 'Class']\n\n# Read dataset to pandas dataframe\ndataset = pd.read_csv(\"C:/Users/65/Documents/P5Data.csv\")\nX = dataset.iloc[:, :-1]\ny = dataset.iloc[:, -1]\nprint(X.head())\nXtrain, Xtest, ytrain, ytest = train_test_split(X, y, test_size=0.10)\nclassifier = KNeighborsClassifier(n_neighbors=5).fit(Xtrain, ytrain)\nypred = classifier.predict(Xtest)\ni = 0\nprint (\"\\n-------------------------------------------------------------------------\")\nprint ('%-25s %-25s %-25s' % ('Original Label', 'Predicted Label', 'Correct/Wrong'))\nprint (\"-------------------------------------------------------------------------\")\nfor label in ytest:\n    print ('%-25s %-25s' % (label, ypred[i]), end=\"\")\n    if (label == ypred[i]):\n        print (' %-25s' % ('Correct'))\n    else:\n        print (' %-25s' % ('Wrong'))\n    i = i + 1\nprint (\"-------------------------------------------------------------------------\")\nprint(\"\\nConfusion Matrix:\\n\",metrics.confusion_matrix(ytest, ypred))\nprint (\"-------------------------------------------------------------------------\")\nprint(\"\\nClassification Report:\\n\",metrics.classification_report(ytest, ypred))\nprint (\"-------------------------------------------------------------------------\")\nprint('Accuracy of the classifer is %0.2f' % metrics.accuracy_score(ytest,ypred))\nprint (\"-------------------------------------------------------------------------\")\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "   sepal_length  sepal_width  petal_length  petal_width\n0           5.1          3.5           1.4          0.2\n1           4.9          3.0           1.4          0.2\n2           4.7          3.2           1.3          0.2\n3           4.6          3.1           1.5          0.2\n4           5.0          3.6           1.4          0.2\n-------------------------------------------------------------------------\nOriginal Label            Predicted Label           Correct/Wrong\n-------------------------------------------------------------------------\nSetosa                    Setosa                    Correct\nVirginica                 Virginica                 Correct\nVirginica                 Virginica                 Correct\nSetosa                    Setosa                    Correct\nSetosa                    Setosa                    Correct\nVirginica                 Virginica                 Correct\nVersicolor                Versicolor                Correct\nVirginica                 Versicolor                Wrong\nSetosa                    Setosa                    Correct\nVirginica                 Virginica                 Correct\nVirginica                 Virginica                 Correct\nVersicolor                Versicolor                Correct\nSetosa                    Setosa                    Correct\nVirginica                 Virginica                 Correct\nSetosa                    Setosa                    Correct\n-------------------------------------------------------------------------\nConfusion Matrix:\n [[6 0 0]\n  [0 2 0]\n  [0 1 6]]\n-------------------------------------------------------------------------\nClassification Report:\n              precision    recall  f1-score   support\n      Setosa       1.00      1.00      1.00         6\n  Versicolor       0.67      1.00      0.80         2\n   Virginica       1.00      0.86      0.92         7\n    accuracy                           0.93        15\n   macro avg       0.89      0.95      0.91        15\nweighted avg       0.96      0.93      0.94        15\n-------------------------------------------------------------------------\nAccuracy of the classifer is 0.93\n-------------------------------------------------------------------------"
+      }
+    ]
+  },
+  {
+    "id": "aiml-6",
+    "subject": "aiml",
+    "number": 6,
+    "title": "Bayesian Network (Heart Disease)",
+    "language": "python",
+    "code": "import numpy as np\nimport csv\nimport pandas as pd\nfrom pgmpy.models import BayesianModel\nfrom pgmpy.estimators import MaximumLikelihoodEstimator\nfrom pgmpy.inference import VariableElimination\n\nheartDisease=pd.read_csv(\"C:/Users/Lochan/OneDrive/Documents/P6Data.csv\")\nheartDisease = heartDisease.replace('?',np.nan)\nprint('Few examples from the dataset are given below')\nprint(heartDisease.head())\n\nmodel=BayesianModel([('age','Heartdisease'),('gender','Heartdisease'),('exang','Heartdisease'),('cp','Heartdisease'),('Heartdisease','restecg'),('Heartdisease','chol')])\nprint('\\n Learning CPD using Maximum likelihood estimators')\nmodel.fit (heartDisease,estimator=MaximumLikelihoodEstimator)\nprint ('\\n Inferencing with Bayesian Network:')\nHeartDiseasetest_infer = VariableElimination(model)\nprint ('\\n 1. Probability of HeartDisease given evidence= restecg')\nq1=HeartDiseasetest_infer.query(variables=['Heartdisease'],evidence={'age':35})\nprint(q1)\nprint('\\n 2. Probability of HeartDisease given evidence= cp ')\nq2=HeartDiseasetest_infer.query(variables=['Heartdisease'],evidence={'chol':250})\nprint(q2)\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "Learning CPD using Maximum likelihood estimators\n\nInferencing with Bayesian Network:\n\n1. Probability of HeartDisease given evidence= restecg\n+-----------------+---------------------+\n| Heartdisease    | phi(Heartdisease)   |\n+=================+=====================+\n| Heartdisease(0) |              0.3873 |\n+-----------------+---------------------+\n| Heartdisease(1) |              0.6127 |\n+-----------------+---------------------+\n\n2. Probability of HeartDisease given evidence= cp\n+-----------------+---------------------+\n| Heartdisease    | phi(Heartdisease)   |\n+=================+=====================+\n| Heartdisease(0) |              0.0000 |\n+-----------------+---------------------+\n| Heartdisease(1) |              1.0000 |\n+-----------------+---------------------+"
+      }
+    ]
+  },
+  {
+    "id": "aiml-7",
+    "subject": "aiml",
+    "number": 7,
+    "title": "K-Means Clustering",
+    "language": "python",
+    "code": "# clustering dataset\nfrom sklearn.cluster import KMeans\nfrom sklearn import metrics\nimport numpy as np\nimport matplotlib.pyplot as plt\n\nx1 = np.array([3, 1, 1, 2, 1, 6, 6, 6, 5, 6, 7, 8, 9, 8, 9, 9, 8])\nx2 = np.array([5, 4, 6, 6, 5, 8, 6, 7, 6, 7, 1, 2, 1, 2, 3, 2, 3])\nplt.plot()\nplt.xlim([0, 10])\nplt.ylim([0, 10])\nplt.title('Dataset')\nplt.scatter(x1, x2)\nplt.show() #first output\n\n# create new plot and data\nplt.plot()\nX = np.array(list(zip(x1, x2))).reshape(len(x1), 2)\ncolors = ['b', 'g', 'r']\nmarkers = ['o', 'v', 's']\n\n# KMeans algorithm\nK = 3\nkmeans_model = KMeans(n_clusters=K).fit(X)\nplt.plot()\nfor i, l in enumerate(kmeans_model.labels_):\n    plt.plot(x1[i], x2[i], color=colors[l], marker=markers[l],ls='None')\nplt.xlim([0, 10])\nplt.ylim([0, 10])\nplt.show()\n",
+    "output": [
+      {
+        "type": "image",
+        "src": "aiml-7-out-1.png"
+      },
+      {
+        "type": "image",
+        "src": "aiml-7-out-2.png"
+      }
+    ]
+  },
+  {
+    "id": "aiml-8",
+    "subject": "aiml",
+    "number": 8,
+    "title": "EM & K-Means Clustering (Iris)",
+    "language": "python",
+    "code": "from sklearn.cluster import KMeans\nfrom sklearn.mixture import GaussianMixture\nimport sklearn.metrics as metrics\nimport pandas as pd\nimport numpy as np\nimport matplotlib.pyplot as plt\n\ndataset = pd.read_csv(\"C:/Users/Lochan/OneDrive/Documents/P8Data.csv\")\nX = dataset.iloc[:, :-1]\nlabel = {'Iris-setosa': 0,'Iris-versicolor': 1, 'Iris-virginica': 2}\ny = [label[c] for c in dataset.iloc[:, -1]]\nplt.figure(figsize=(14,7))\ncolormap=np.array(['red','lime','black'])\n\n# REAL PLOT\nplt.subplot(1,3,1)\nplt.title('Real')\nplt.scatter(X.Petal_Length,X.Petal_Width,c=colormap[y])\n\n# K-PLOT\nmodel=KMeans(n_clusters=3, random_state=3425).fit(X)\nplt.subplot(1,3,2)\nplt.title('KMeans')\nplt.scatter(X.Petal_Length,X.Petal_Width,c=colormap[model.labels_])\nprint('The accuracy score of K-Mean: ',metrics.accuracy_score(y, model.labels_))\nprint('The Confusion matrixof K-Mean:\\n',metrics.confusion_matrix(y, model.labels_))\n\n# GMM PLOT\ngmm=GaussianMixture(n_components=3, random_state=3425).fit(X)\ny_cluster_gmm=gmm.predict(X)\nplt.subplot(1,3,3)\nplt.title('GMM Classification')\nplt.scatter(X.Petal_Length,X.Petal_Width,c=colormap[y_cluster_gmm])\nprint('The accuracy score of EM: ',metrics.accuracy_score(y, y_cluster_gmm))\nprint('The Confusion matrix of EM:\\n ',metrics.confusion_matrix(y, y_cluster_gmm))\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "The accuracy score of K-Mean:  0.32666666666666666\nThe Confusion matrixof K-Mean:\n [[ 0  1 49]\n  [ 1 49  0]\n  [50  0  0]]\nThe accuracy score of EM:  0.3333333333333333\nThe Confusion matrix of EM:\n [[ 0  0 50]\n  [ 0 50  0]\n  [50  0  0]]"
+      },
+      {
+        "type": "image",
+        "src": "aiml-8-out-1.png"
+      }
+    ]
+  },
+  {
+    "id": "aiml-9",
+    "subject": "aiml",
+    "number": 9,
+    "title": "Hierarchical Clustering",
+    "language": "python",
+    "code": "# Hierarchical Clustering\n# Importing the libraries\nimport numpy as np\nimport matplotlib.pyplot as plt\nimport pandas as pd\n\n# Importing the dataset\ndataset = pd.read_csv('C:/Users/Lochan/OneDrive/Documents/P9Data.csv')\nX = dataset.iloc[:, [3, 4]].values\n# y = dataset.iloc[:, 3].values\n\n# Using the dendrogram to find the optimal number of clusters\nimport scipy.cluster.hierarchy as sch\ndendrogram = sch.dendrogram(sch.linkage(X, method = 'ward'))\nplt.title('Dendrogram')\nplt.xlabel('Customers')\nplt.ylabel('Euclidean distances')\nplt.show()\n\n# Fitting Hierarchical Clustering to the dataset\nfrom sklearn.cluster import AgglomerativeClustering\nhc = AgglomerativeClustering(n_clusters = 5, metric = 'euclidean', linkage = 'ward')\ny_hc = hc.fit_predict(X)\n\n# Visualising the clusters\nplt.scatter(X[y_hc == 0, 0], X[y_hc == 0, 1], s = 100, c = 'red', label = 'Cluster 1')\nplt.scatter(X[y_hc == 1, 0], X[y_hc == 1, 1], s = 100, c = 'blue', label = 'Cluster 2')\nplt.scatter(X[y_hc == 2, 0], X[y_hc == 2, 1], s = 100, c = 'green', label = 'Cluster 3')\nplt.scatter(X[y_hc == 3, 0], X[y_hc == 3, 1], s = 100, c = 'cyan', label = 'Cluster 4')\nplt.scatter(X[y_hc == 4, 0], X[y_hc == 4, 1], s = 100, c = 'magenta', label = 'Cluster 5')\nplt.title('Clusters of customers')\nplt.xlabel('Annual Income (k$)')\nplt.ylabel('Spending Score (1-100)')\nplt.legend()\nplt.show()\n",
+    "output": [
+      {
+        "type": "image",
+        "src": "aiml-9-out-1.png"
+      },
+      {
+        "type": "image",
+        "src": "aiml-9-out-2.png"
+      }
+    ]
+  },
+  {
+    "id": "aiml-10",
+    "subject": "aiml",
+    "number": 10,
+    "title": "Artificial Neural Network (Backpropagation)",
+    "language": "python",
+    "code": "import numpy as np\nx = np.array(([2, 9], [1, 5], [3, 6]), dtype=float)\nprint(\"small x\",x)\n#original output\ny = np.array(([92], [86], [89]), dtype=float)\nX = x/np.amax(x,axis=0) #maximum along the first axis\nprint(\"Capital X\",X)\n\n#Defining Sigmoid Function for output\ndef sigmoid (x):\n    return (1/(1 + np.exp(-x)))\n\n#Derivative of Sigmoid Function\ndef derivatives_sigmoid(x):\n    return x * (1 - x)\n\n#Variables initialization\nepoch=7000 #Setting training iterations\nlr=0.1 #Setting learning rate\ninputlayer_neurons = 2 #number of input layer neurons\nhiddenlayer_neurons = 3 #number of hidden layers neurons\noutput_neurons = 1 #number of neurons at output layer\n\n#Defining weight and biases for hidden and output layer\nwh=np.random.uniform(size=(inputlayer_neurons,hiddenlayer_neurons))\nbh=np.random.uniform(size=(1,hiddenlayer_neurons))\nwout=np.random.uniform(size=(hiddenlayer_neurons,output_neurons))\nbout=np.random.uniform(size=(1,output_neurons))\n\n#Forward Propagation\nfor i in range(epoch):\n    hinp1=np.dot(X,wh)\n    hinp=hinp1 + bh\n    hlayer_act = sigmoid(hinp)\n    outinp1=np.dot(hlayer_act,wout)\n    outinp = outinp1+ bout\n    output = sigmoid(outinp)\n\n    #Backpropagation Algorithm\n    EO = y-output\n    outgrad = derivatives_sigmoid(output)\n    d_output = EO* outgrad\n    EH = d_output.dot(wout.T)\n    hiddengrad = derivatives_sigmoid(hlayer_act)\n    #how much hidden layer wts contributed to error\n    d_hiddenlayer = EH * hiddengrad\n    wout += hlayer_act.T.dot(d_output) *lr\n    # dotproduct of nextlayererror and currentlayerop\n    bout += np.sum(d_output, axis=0,keepdims=True) *lr\n    #Updating Weights\n    wh += X.T.dot(d_hiddenlayer) *lr\n\nprint(\"Actual Output: \\n\" + str(y))\nprint(\"Predicted Output: \\n\" ,output)\n",
+    "output": [
+      {
+        "type": "text",
+        "content": "small x [[2. 9.]\n [1. 5.]\n [3. 6.]]\nCapital X [[0.66666667 1.        ]\n [0.33333333 0.55555556]\n [1.         0.66666667]]\nActual Output:\n[[92.]\n [86.]\n [89.]]\nPredicted Output:\n [[0.86796822]\n  [0.85764499]\n  [0.86684427]]"
+      }
+    ]
+  }
+]

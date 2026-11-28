@@ -1,0 +1,8 @@
+node_modules/
+frontend/dist/
+**/__pycache__/
+*.pyc
+.venv/
+.env
+backend/data/progress-*.json
+backend/data/*.tmp

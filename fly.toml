@@ -1,0 +1,38 @@
+app = "lab-recall-app"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LAB_RECALL_ENV = "production"
+  LAB_RECALL_HTTPS = "1"
+  LAB_RECALL_PROGRESS_DIR = "/data"
+  LAB_RECALL_REQUIRE_MOUNT = "1"
+  LAB_RECALL_FRONTEND_DIR = "/app/frontend/dist"
+  LAB_RECALL_DEADLINE = "2026-11-29T23:59:00+05:30"
+  PORT = "5001"
+
+[http_service]
+  internal_port = 5001
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"
+
+[[mounts]]
+  source = "lab_recall_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
